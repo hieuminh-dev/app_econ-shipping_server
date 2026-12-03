@@ -168,7 +168,7 @@ Sau khi tạo một đơn có ảnh, kiểm tra response có `packagePhotos` là
 
 ### 7. Kết nối ứng dụng di động
 
-Frontend hiện còn các URL ngrok viết trực tiếp trong service và màn hình ảnh. Thay chúng bằng URL Render tương ứng, ví dụ:
+Frontend trước đây có URL backend cũ viết trực tiếp trong service và màn hình ảnh. Khi backend đã deploy, cập nhật chúng sang URL Render tương ứng, ví dụ:
 
 ```text
 https://<service-name>.onrender.com/api
@@ -176,7 +176,7 @@ https://<service-name>.onrender.com/api
 
 Base URL API phải được cập nhật trong các file service; các màn hình hiển thị ảnh cũng cần giữ nguyên URL HTTPS trả về từ Cloudinary. Sau khi đổi, build lại app Android/iOS để URL mới nằm trong bản build. Không đặt Firebase service-account key hoặc Cloudinary API Secret trong frontend.
 
-Các đơn cũ có ảnh lưu cục bộ/đường dẫn ngrok không tự chuyển sang Cloudinary. Cần chuyển những ảnh đó riêng nếu muốn tiếp tục hiển thị; ảnh của đơn tạo mới sẽ dùng URL Cloudinary.
+Các đơn cũ có ảnh lưu cục bộ/URL server cũ không tự chuyển sang Cloudinary. Cần chuyển những ảnh đó riêng nếu muốn tiếp tục hiển thị; ảnh của đơn tạo mới sẽ dùng URL Cloudinary.
 
 ## Lưu ý bảo mật và vận hành
 
