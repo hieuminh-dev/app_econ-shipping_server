@@ -1,36 +1,17 @@
 import { db } from '../../config/firebase.js';
+import { getOrdersForCustomer, isOrderOwnedByCustomer } from '../../utils/customerOrderAccess.js';
 
 // Lấy danh sách đơn hàng của khách hàng
 const getCustomerOrders = async (req, res) => {
     try {
-        const { username } = req.user;
         // Lấy tất cả đơn hàng
         const ordersRef = db.ref('orders');
         const snapshot = await ordersRef.once('value');
         const orders = snapshot.val();
 
-        if (!orders) {
-            return res.status(200).json([]);
-        }            
-        // Lọc đơn hàng theo username của khách hàng
-        const customerOrders = Object.entries(orders)
-            .filter(([_, orderData]) => {
-                console.log(orderData.sender);
-                
-                // Kiểm tra nếu username của người gửi trùng với username của khách hàng
-                return orderData.username === username;
-            })
-            .map(([orderId, orderData]) => {
-                return {
-                    orderId,
-                    ...orderData
-                };
-            });
+        const customerOrders = getOrdersForCustomer(orders, req.user);
             
         res.status(200).json(customerOrders);
-        console.log(customerOrders);
-        
-        
     } catch (error) {
         console.error('Error getting customer orders:', error);
         res.status(500).json({
@@ -42,7 +23,6 @@ const getCustomerOrders = async (req, res) => {
 // Lấy chi tiết đơn hàng của khách hàng
 const getCustomerOrderDetails = async (req, res) => {
     try {
-        const { username } = req.user;
         const { orderId } = req.params;
 
         // Lấy thông tin đơn hàng
@@ -57,7 +37,7 @@ const getCustomerOrderDetails = async (req, res) => {
         }
 
         // Kiểm tra xem đơn hàng có thuộc về khách hàng này không
-        if (orderData.sender && orderData.sender.username === username) {
+        if (!isOrderOwnedByCustomer(orderData, req.user)) {
             return res.status(403).json({
                 error: 'Bạn không có quyền xem đơn hàng này'
             });
@@ -89,6 +69,12 @@ const getShipperLocation = async (req, res) => {
             });
         }
 
+        if (!isOrderOwnedByCustomer(orderData, req.user)) {
+            return res.status(403).json({
+                error: 'Bạn không có quyền xem đơn hàng này'
+            });
+        }
+
         // Kiểm tra xem đơn hàng đã được phân công cho shipper chưa
         if (!orderData.shipperId) {
             return res.status(404).json({
@@ -111,7 +97,11 @@ const getShipperLocation = async (req, res) => {
         }
 
         // Kiểm tra xem có thông tin vị trí shipper không
-        if (!orderData.shipperLocation || !orderData.shipperLocation.latitude || !orderData.shipperLocation.longitude) {
+        if (!orderData.shipperLocation ||
+            orderData.shipperLocation.latitude === null ||
+            orderData.shipperLocation.latitude === undefined ||
+            orderData.shipperLocation.longitude === null ||
+            orderData.shipperLocation.longitude === undefined) {
             res.setHeader('ETag', currentETag);
             return res.status(200).json({
                 shipperLocation: null,

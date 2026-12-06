@@ -51,6 +51,7 @@ const checkCustomer = async (req, res, next) => {
                 email: email,
                 role: userData.role,
                 uid: userData.firebaseUid,
+                idUser: userData.idUser,
                 username: userData.userName
             };
             

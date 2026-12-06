@@ -1,4 +1,5 @@
 import { db } from "../../config/firebase.js"
+import { serializeUser } from "../../utils/userSerialization.js"
 
 const encodeEmail = (email) => {
     return email.replace(/\./g, '_dot_').replace(/@/g, '_at_');
@@ -77,7 +78,7 @@ const updateUserRole = async (email, newRole) => {
         }
 
         await userRef.update({ role: newRole });
-        return { ...userData, role: newRole };
+        return serializeUser({ ...userData, role: newRole });
     } catch (error) {
         console.error("Error:", error);
         throw error;
@@ -94,7 +95,7 @@ const getAllUsers = async () => {
             return [];
         }
 
-        return Object.values(users);
+        return Object.values(users).map(serializeUser);
     } catch (error) {
         console.error("Error:", error);
         throw error;

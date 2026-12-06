@@ -99,8 +99,8 @@ const getAllOrders = async (req, res) => {
         const orders = snapshot.val();
 
         if (!orders) {
-            return res.status(404).json({
-                error: 'No orders found'
+            return res.status(200).json({
+                orders: []
             });
         }
 
@@ -225,9 +225,9 @@ const assignShipper = async (req, res) => {
         await orderRef.update({ 
             shipperId: shipperId,
             shipperLocation: {
-                latitude: 15.9753,
-                longitude:  108.2532,
-                updatedAt: new Date().toISOString()
+                latitude: null,
+                longitude: null,
+                updatedAt: null
             }
         });
         res.status(200).json({

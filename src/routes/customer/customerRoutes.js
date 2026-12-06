@@ -1,14 +1,18 @@
 import express from 'express';
 import { getCustomerOrders, getCustomerOrderDetails,getShipperLocation } from '../../controllers/customer/customerController.js';
+import { askOrderAssistant } from '../../controllers/customer/customerAssistantController.js';
+import { getOrderDeliveryEstimate } from '../../controllers/customer/deliveryEstimateController.js';
 import { checkCustomer } from '../../middleware/customerMiddleware.js';
 
 const router = express.Router();
 
 // Lấy danh sách đơn hàng của khách hàng
 router.get('/orders', checkCustomer, getCustomerOrders);
+router.post('/assistant', checkCustomer, askOrderAssistant);
 
 // Lấy chi tiết đơn hàng của khách hàng
 router.get('/orders/:orderId', checkCustomer, getCustomerOrderDetails);
+router.get('/orders/:orderId/estimate', checkCustomer, getOrderDeliveryEstimate);
 
 // Lấy vị trí shipper của đơn hàng
 router.get('/orders/:orderId/shipper-location', checkCustomer, getShipperLocation);

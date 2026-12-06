@@ -143,6 +143,8 @@ const createOrder = async (req, res) => {
 
         const orderData = {
             orderId,
+            customerId: req.user.idUser,
+            customerEmail: req.user.email,
             description,
             orderName,
             packagePhotos: photoUrls,

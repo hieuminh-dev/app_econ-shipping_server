@@ -28,6 +28,9 @@ JWT_SECRET=<chuỗi bí mật ngẫu nhiên dài>
 CLOUDINARY_CLOUD_NAME=<cloud name>
 CLOUDINARY_API_KEY=<api key>
 CLOUDINARY_API_SECRET=<api secret>
+GEMINI_API_KEY=<Gemini API key>
+GEMINI_MODEL=gemini-2.5-flash
+HERE_API_KEY=<HERE API key>
 ```
 
 Tạo JWT secret bằng PowerShell:
@@ -37,6 +40,7 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 ```
 
 Lấy `cloud name`, `API Key` và `API Secret` trong Cloudinary Console. Chỉ giữ `API Secret` trong backend; không đặt các thông tin này trong app di động.
+Lấy `GEMINI_API_KEY` từ Google AI Studio và `HERE_API_KEY` từ HERE Developer Portal. Hai khóa này chỉ được cấu hình phía backend. Trợ lý chỉ nhận mã đơn, tên đơn, phí, trạng thái và ngày tạo của tối đa 20 đơn thuộc khách hàng đang đăng nhập. ETA dùng địa chỉ người nhận cùng vị trí GPS shipper được cập nhật trong 15 phút gần nhất; kết quả là ước tính, không phải cam kết.
 
 ### 3. Cài và chạy
 
@@ -105,6 +109,8 @@ git push -u origin main
 
 Nếu dùng repo chứa cả frontend và backend, giữ cấu trúc thư mục hiện tại; ở bước Render đặt Root Directory là `AppMobile_server-main`.
 
+Không thêm `.env` hoặc `src/config/firebaseServiceAccountKey.json` vào Git. Nếu dùng repo riêng cho backend, chỉ push nội dung trong `AppMobile_server-main`; nếu dùng monorepo, kết nối repo cha và chọn đúng Root Directory như hướng dẫn Render bên dưới.
+
 ### 3. Tạo Render Web Service
 
 1. Đăng nhập Render và chọn **New → Web Service**.
@@ -145,6 +151,9 @@ Trong cùng trang **Environment**, thêm các biến sau (dùng giá trị thậ
 | `CLOUDINARY_CLOUD_NAME` | Cloud name trong Cloudinary Console |
 | `CLOUDINARY_API_KEY` | API Key trong Cloudinary Console |
 | `CLOUDINARY_API_SECRET` | API Secret trong Cloudinary Console |
+| `GEMINI_API_KEY` | Gemini API key; chỉ lưu trong Environment của Render |
+| `GEMINI_MODEL` | (Tùy chọn) mặc định `gemini-2.5-flash` |
+| `HERE_API_KEY` | HERE API key cho geocoding và tuyến đường; chỉ lưu trong Environment của Render |
 
 Không cần tự đặt `PORT`; Render cấp cổng và server đã đọc `process.env.PORT`. Chọn **Save, rebuild, and deploy** sau khi cập nhật cấu hình.
 
@@ -163,18 +172,20 @@ Route API được đăng ký tại `server.js`:
 - `POST /api/register`, `POST /api/login`
 - `POST /api/orders` (cần JWT; ảnh đơn hàng được upload lên Cloudinary)
 - `/api/admin/*`, `/api/customer/*`, `/api/shipper/*`, `/api/user/*`
+- `POST /api/customer/assistant` (JWT customer; Gemini trả lời dựa trên đơn của tài khoản)
+- `GET /api/customer/orders/:orderId/estimate` (JWT customer; HERE cần GPS shipper cập nhật trong vòng 15 phút)
 
 Sau khi tạo một đơn có ảnh, kiểm tra response có `packagePhotos` là các URL HTTPS Cloudinary; kiểm tra folder `ghtk/orders` trong Cloudinary Console.
 
 ### 7. Kết nối ứng dụng di động
 
-Frontend trước đây có URL backend cũ viết trực tiếp trong service và màn hình ảnh. Khi backend đã deploy, cập nhật chúng sang URL Render tương ứng, ví dụ:
+Sau khi deploy, sao chép URL HTTPS của Render. Trong `App_ghtk-main/.env`, đặt biến công khai:
 
 ```text
-https://<service-name>.onrender.com/api
+EXPO_PUBLIC_API_URL=https://<service-name>.onrender.com
 ```
 
-Base URL API phải được cập nhật trong các file service; các màn hình hiển thị ảnh cũng cần giữ nguyên URL HTTPS trả về từ Cloudinary. Sau khi đổi, build lại app Android/iOS để URL mới nằm trong bản build. Không đặt Firebase service-account key hoặc Cloudinary API Secret trong frontend.
+Không thêm `/api` vào giá trị; frontend tự nối path API. Khởi động lại Expo và quét QR mới để URL được bundle vào app. Với Expo Go, không cần build lại native app. Hướng dẫn chi tiết nằm trong `App_ghtk-main/README.md`.
 
 Các đơn cũ có ảnh lưu cục bộ/URL server cũ không tự chuyển sang Cloudinary. Cần chuyển những ảnh đó riêng nếu muốn tiếp tục hiển thị; ảnh của đơn tạo mới sẽ dùng URL Cloudinary.
 
@@ -184,4 +195,5 @@ Các đơn cũ có ảnh lưu cục bộ/URL server cũ không tự chuyển san
 - Thu hồi credential đã bị lộ; tạo secret mới không làm credential cũ mất hiệu lực.
 - CORS hiện mở cho mọi origin; nếu mở rộng thành web app, giới hạn origin theo nhu cầu.
 - Render Free có thể ngủ và không phù hợp làm production backend có yêu cầu sẵn sàng cao.
+- Trợ lý đơn hàng cần `GEMINI_API_KEY`; ETA cần `HERE_API_KEY` và dữ liệu GPS mới của shipper. Khi chưa cấu hình hoặc chưa có vị trí GPS, endpoint trả lỗi rõ ràng thay vì tự tạo câu trả lời/ETA.
 - Cloudinary là dịch vụ độc lập; theo dõi quota miễn phí và backup/xuất dữ liệu quan trọng theo yêu cầu ứng dụng.

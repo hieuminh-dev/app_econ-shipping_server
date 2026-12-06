@@ -1,12 +1,22 @@
 import { db } from '../../config/firebase.js';
 
+const isValidCoordinate = (value, min, max) => {
+    if (value === null || value === undefined || value === '') {
+        return false;
+    }
+
+    const coordinate = Number(value);
+    return Number.isFinite(coordinate) && coordinate >= min && coordinate <= max;
+};
+
 // Cập nhật vị trí của shipper cho một đơn hàng
 const updateShipperLocation = async (req, res) => {
     try {
         const { orderId } = req.params;
         const { latitude, longitude } = req.body;
 
-        if (!latitude || !longitude) {
+        if (!isValidCoordinate(latitude, -90, 90) ||
+            !isValidCoordinate(longitude, -180, 180)) {
             return res.status(400).json({
                 error: 'Vui lòng cung cấp vị trí (latitude và longitude)'
             });
@@ -52,8 +62,6 @@ const updateShipperLocation = async (req, res) => {
 // Cập nhật vị trí của shipper định kỳ (mỗi phút)
 const updateShipperLocationPeriodic = async (req, res) => {
     try {
-        console.log('Received location update request with body:', JSON.stringify(req.body));
-        
         // Handle both formats: {latitude, longitude} or {location: {lat, long}}
         let latitude, longitude;
         
@@ -69,21 +77,15 @@ const updateShipperLocationPeriodic = async (req, res) => {
         
         const timestamp = req.body.timestamp;
 
-        console.log('Processed location data:', { latitude, longitude, timestamp });
-
-        if (!latitude || !longitude) {
-            console.log('Missing location data');
+        if (!isValidCoordinate(latitude, -90, 90) ||
+            !isValidCoordinate(longitude, -180, 180)) {
             return res.status(400).json({
                 error: 'Vui lòng cung cấp vị trí (latitude/lat và longitude/long)'
             });
         }
 
         // Lấy thông tin user từ middleware
-        const email = req.user.email;
-        const encodedEmail = email.replace(/\./g, '_dot_').replace(/@/g, '_at_');
         const shipperId = req.user.idUser;
-        
-        console.log('Updating location for user:', encodedEmail, 'with ID:', shipperId);
         
         // Tạo dữ liệu vị trí
         const locationData = {
@@ -92,12 +94,8 @@ const updateShipperLocationPeriodic = async (req, res) => {
             updatedAt: timestamp ? new Date(timestamp).getTime() : Date.now()
         };
         
-        console.log('Location data to be saved:', locationData);
-        
         // Không cần cập nhật vị trí hiện tại của shipper vào một đơn hàng cụ thể
         // vì chúng ta sẽ cập nhật cho tất cả các đơn hàng được gán cho shipper này
-        
-        console.log('Preparing to update location for all assigned orders');
         
         // Cập nhật vị trí shipper cho tất cả các đơn hàng đang được shipper này giao
         const ordersRef = db.ref('orders');
@@ -108,14 +106,10 @@ const updateShipperLocationPeriodic = async (req, res) => {
         const updatePromises = [];
         
         if (orders) {
-            console.log('Checking orders for shipper ID:', shipperId);
-            
             Object.entries(orders).forEach(([orderId, orderData]) => {
-                console.log(`Checking order ${orderId} - shipperId: ${orderData.shipperId}, status: ${orderData.status}`);
                 // Kiểm tra nếu đơn hàng được giao bởi shipper này và đang trong trạng thái đang giao hoặc đã duyệt
                 if (Number(orderData.shipperId) === Number(shipperId) && 
                     (orderData.status === 'delivering' || orderData.status === 'approved' || orderData.status === 'Đang giao' || orderData.status === 'Đang vận chuyển')) {
-                    console.log('Updating location for order:', orderId);
                     const orderRef = db.ref(`orders/${orderId}`);
                     // Cập nhật vị trí shipper trong đơn hàng với đúng cấu trúc
                     updatePromises.push(orderRef.update({
@@ -130,9 +124,6 @@ const updateShipperLocationPeriodic = async (req, res) => {
             
             if (updatePromises.length > 0) {
                 await Promise.all(updatePromises);
-                console.log('Updated location for', updatePromises.length, 'orders');
-            } else {
-                console.log('No orders found for this shipper with appropriate status');
             }
         }
 
