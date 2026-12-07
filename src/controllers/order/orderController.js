@@ -5,6 +5,60 @@ import { validateCreateOrderInput } from '../../utils/orderValidation.js';
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const MAX_ORDER_PHOTOS = 4;
 
+const getSafeProviderMessage = (error, credentials) => {
+    let message = typeof error?.message === 'string'
+        ? error.message
+        : 'Unknown Cloudinary error';
+
+    [credentials.api_key, credentials.api_secret].forEach((credential) => {
+        if (credential) {
+            message = message.split(credential).join('[redacted]');
+        }
+    });
+
+    return message.slice(0, 300);
+};
+
+const getUploadFailureDiagnostics = async (error, credentials, imageSizesBytes) => {
+    const diagnostics = {
+        provider: 'cloudinary',
+        cloudName: credentials.cloud_name || null,
+        credentialsConfigured: {
+            apiKey: Boolean(credentials.api_key),
+            apiSecret: Boolean(credentials.api_secret)
+        },
+        imageSizesBytes,
+        errorName: typeof error?.name === 'string' ? error.name : null,
+        httpCode: Number.isInteger(error?.http_code) ? error.http_code : null,
+        providerMessage: getSafeProviderMessage(error, credentials)
+    };
+
+    if (diagnostics.httpCode === 403) {
+        try {
+            const pingResult = await cloudinary.api.ping();
+            diagnostics.cloudinaryPing = {
+                status: 'ok',
+                providerStatus: pingResult?.status || null
+            };
+        } catch (pingError) {
+            const providerError = pingError?.error &&
+                typeof pingError.error === 'object'
+                ? pingError.error
+                : pingError;
+
+            diagnostics.cloudinaryPing = {
+                status: 'failed',
+                httpCode: Number.isInteger(providerError?.http_code)
+                    ? providerError.http_code
+                    : null,
+                providerMessage: getSafeProviderMessage(providerError, credentials)
+            };
+        }
+    }
+
+    return diagnostics;
+};
+
 const parseImageDataUrl = (dataUrl) => {
     if (typeof dataUrl !== 'string') {
         throw new Error('Each photo must be a base64-encoded image.');
@@ -125,11 +179,17 @@ const createOrder = async (req, res) => {
             try {
                 photoUrls = await Promise.all(imageBuffers.map(uploadImage));
             } catch (error) {
-                console.error('Error uploading order photos to Cloudinary:', {
-                    code: error.code || 'CLOUDINARY_UPLOAD_FAILED',
-                    httpCode: error.http_code || null,
-                    message: error.message || 'Unknown Cloudinary error'
-                });
+                const credentials = {
+                    cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+                    api_key: process.env.CLOUDINARY_API_KEY?.trim(),
+                    api_secret: process.env.CLOUDINARY_API_SECRET?.trim()
+                };
+                const diagnostics = await getUploadFailureDiagnostics(
+                    error,
+                    credentials,
+                    imageBuffers.map((buffer) => buffer.length)
+                );
+                console.error('Error uploading order photos to Cloudinary:', diagnostics);
                 const isNotConfigured = error.code === 'CLOUDINARY_NOT_CONFIGURED';
                 return res.status(isNotConfigured ? 503 : 502).json({
                     code: isNotConfigured ? 'CLOUDINARY_NOT_CONFIGURED' : 'CLOUDINARY_UPLOAD_FAILED',
