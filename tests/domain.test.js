@@ -12,6 +12,7 @@ import {
 import { serializeUser } from '../src/utils/userSerialization.js';
 import { isOrderAssignedToShipper } from '../src/utils/shipperOrderAccess.js';
 import { validateCreateOrderInput } from '../src/utils/orderValidation.js';
+import { getOrderPhotoUploadOptions } from '../src/utils/orderPhotoStorage.js';
 import { getOrderStatusCategory } from '../src/utils/orderStatus.js';
 import {
     buildShipperRouteOptions,
@@ -68,6 +69,18 @@ test('order validation rejects missing data and non-positive prices', () => {
             sender: { ...validOrder.sender, address: ' ' }
         }),
         /Missing recipient or sender information/
+    );
+});
+
+test('order photos are stored in an order-specific Cloudinary folder', () => {
+    assert.deepEqual(
+        getOrderPhotoUploadOptions('order-123', 1),
+        {
+            folder: 'ghtk/orders/order-123',
+            public_id: 'package-photo-2',
+            overwrite: false,
+            resource_type: 'image'
+        }
     );
 });
 

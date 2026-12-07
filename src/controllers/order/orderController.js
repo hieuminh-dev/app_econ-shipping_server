@@ -1,13 +1,18 @@
 import { db } from '../../config/firebase.js';
 import { v2 as cloudinary } from 'cloudinary';
 import { validateCreateOrderInput } from '../../utils/orderValidation.js';
+import { getOrderPhotoUploadOptions } from '../../utils/orderPhotoStorage.js';
 
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const MAX_ORDER_PHOTOS = 4;
 
+const getCloudinaryError = (error) =>
+    error?.error && typeof error.error === 'object' ? error.error : error;
+
 const getSafeProviderMessage = (error, credentials) => {
-    let message = typeof error?.message === 'string'
-        ? error.message
+    const providerError = getCloudinaryError(error);
+    let message = typeof providerError?.message === 'string'
+        ? providerError.message
         : 'Unknown Cloudinary error';
 
     [credentials.api_key, credentials.api_secret].forEach((credential) => {
@@ -20,6 +25,7 @@ const getSafeProviderMessage = (error, credentials) => {
 };
 
 const getUploadFailureDiagnostics = async (error, credentials, imageSizesBytes) => {
+    const providerError = getCloudinaryError(error);
     const diagnostics = {
         provider: 'cloudinary',
         cloudName: credentials.cloud_name || null,
@@ -28,8 +34,12 @@ const getUploadFailureDiagnostics = async (error, credentials, imageSizesBytes) 
             apiSecret: Boolean(credentials.api_secret)
         },
         imageSizesBytes,
-        errorName: typeof error?.name === 'string' ? error.name : null,
-        httpCode: Number.isInteger(error?.http_code) ? error.http_code : null,
+        errorName: typeof providerError?.name === 'string' ? providerError.name : null,
+        providerCode: typeof providerError?.code === 'string' ? providerError.code : null,
+        httpCode: Number.isInteger(providerError?.http_code) ? providerError.http_code : null,
+        requestId: typeof providerError?.request_id === 'string'
+            ? providerError.request_id
+            : null,
         providerMessage: getSafeProviderMessage(error, credentials)
     };
 
@@ -41,17 +51,17 @@ const getUploadFailureDiagnostics = async (error, credentials, imageSizesBytes) 
                 providerStatus: pingResult?.status || null
             };
         } catch (pingError) {
-            const providerError = pingError?.error &&
-                typeof pingError.error === 'object'
-                ? pingError.error
-                : pingError;
+            const pingProviderError = getCloudinaryError(pingError);
 
             diagnostics.cloudinaryPing = {
                 status: 'failed',
-                httpCode: Number.isInteger(providerError?.http_code)
-                    ? providerError.http_code
+                httpCode: Number.isInteger(pingProviderError?.http_code)
+                    ? pingProviderError.http_code
                     : null,
-                providerMessage: getSafeProviderMessage(providerError, credentials)
+                requestId: typeof pingProviderError?.request_id === 'string'
+                    ? pingProviderError.request_id
+                    : null,
+                providerMessage: getSafeProviderMessage(pingProviderError, credentials)
             };
         }
     }
@@ -64,20 +74,23 @@ const parseImageDataUrl = (dataUrl) => {
         throw new Error('Each photo must be a base64-encoded image.');
     }
 
-    const match = dataUrl.match(/^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/i);
+    const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/i);
     if (!match) {
         throw new Error('Photos must be JPEG, PNG, or WebP data URLs.');
     }
 
-    const buffer = Buffer.from(match[1], 'base64');
+    const buffer = Buffer.from(match[2], 'base64');
     if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) {
         throw new Error('Each photo must be smaller than 7 MB.');
     }
 
-    return buffer;
+    return {
+        buffer,
+        mimeType: match[1].toLowerCase()
+    };
 };
 
-const uploadImage = (buffer) => {
+const uploadImage = async (buffer, mimeType, orderId, photoIndex) => {
     const config = {
         cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
         api_key: process.env.CLOUDINARY_API_KEY?.trim(),
@@ -91,26 +104,17 @@ const uploadImage = (buffer) => {
 
     cloudinary.config(config);
 
-    return new Promise((resolve, reject) => {
-        const upload = cloudinary.uploader.upload_stream(
-            { folder: 'ghtk/orders', resource_type: 'image' },
-            (error, result) => {
-                if (error) {
-                    reject(error);
-                    return;
-                }
+    const dataUri = `data:${mimeType};base64,${buffer.toString('base64')}`;
+    const result = await cloudinary.uploader.upload(
+        dataUri,
+        getOrderPhotoUploadOptions(orderId, photoIndex)
+    );
 
-                if (!result?.secure_url) {
-                    reject(new Error('Cloudinary did not return a secure image URL.'));
-                    return;
-                }
+    if (!result?.secure_url) {
+        throw new Error('Cloudinary did not return a secure image URL.');
+    }
 
-                resolve(result.secure_url);
-            }
-        );
-
-        upload.end(buffer);
-    });
+    return result.secure_url;
 };
 
 const getNextOrderId = async () => {
@@ -177,7 +181,11 @@ const createOrder = async (req, res) => {
             }
 
             try {
-                photoUrls = await Promise.all(imageBuffers.map(uploadImage));
+                photoUrls = await Promise.all(
+                    imageBuffers.map(({ buffer, mimeType }, index) =>
+                        uploadImage(buffer, mimeType, orderId, index)
+                    )
+                );
             } catch (error) {
                 const credentials = {
                     cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
@@ -187,7 +195,7 @@ const createOrder = async (req, res) => {
                 const diagnostics = await getUploadFailureDiagnostics(
                     error,
                     credentials,
-                    imageBuffers.map((buffer) => buffer.length)
+                    imageBuffers.map(({ buffer }) => buffer.length)
                 );
                 console.error('Error uploading order photos to Cloudinary:', diagnostics);
                 const isNotConfigured = error.code === 'CLOUDINARY_NOT_CONFIGURED';

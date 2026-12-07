@@ -72,7 +72,7 @@ Server trả JSON chào mừng nếu khởi động thành công. Nếu Firebase
 2. Trong Console, ghi lại `Cloud name` và `API Key`, sau đó lấy `API Secret`.
 3. Không chia sẻ API Secret, không commit secret và không đưa secret vào Expo app.
 4. Theo dõi phần usage trong Cloudinary Console. Dịch vụ miễn phí có hạn mức và điều kiện riêng; không bật/nâng cấp gói trả phí nếu mục tiêu là không phát sinh chi phí.
-5. Backend upload ảnh vào folder `ghtk/orders`. Ảnh phải là JPEG, PNG hoặc WebP; tối đa 4 ảnh mỗi đơn và tối đa 7 MB mỗi ảnh. Ứng dụng hiện nén ảnh trước khi gửi.
+5. Backend upload ảnh vào folder `ghtk/orders/<orderId>` (mỗi đơn một folder; ảnh tên `package-photo-1`, `package-photo-2`, ...). Cloudinary tạo folder khi ảnh upload đầu tiên thành công. Ảnh phải là JPEG, PNG hoặc WebP; tối đa 4 ảnh mỗi đơn và tối đa 7 MB mỗi ảnh. Ứng dụng hiện nén ảnh trước khi gửi.
 
 ## Deploy backend trên Render Free
 
@@ -178,7 +178,7 @@ Route API được đăng ký tại `server.js`:
 - `GET /api/customer/orders/:orderId/estimate` (JWT customer; trả ETA và polyline tuyến; HERE cần GPS shipper cập nhật trong vòng 15 phút)
 - `GET /api/shipper/map/geocode?address=...`, `/api/shipper/map/reverse-geocode?lat=...&long=...` and `/api/shipper/map/directions?...` (JWT shipper; HERE key chỉ được dùng phía backend)
 
-Sau khi tạo một đơn có ảnh, kiểm tra response có `packagePhotos` là các URL HTTPS Cloudinary; kiểm tra folder `ghtk/orders` trong Cloudinary Console.
+Sau khi tạo một đơn có ảnh, kiểm tra response có `packagePhotos` là các URL HTTPS Cloudinary; vào **Media Library → ghtk → orders → <orderId>** để xem ảnh. Cấu trúc folder được Cloudinary tạo tự động khi upload thành công, không cần tạo thủ công trước.
 Nếu API tạo đơn trả `CLOUDINARY_NOT_CONFIGURED` hoặc `CLOUDINARY_UPLOAD_FAILED`, kiểm tra ba biến Cloudinary trong Render Environment và xem log của Web Service để biết mã lỗi provider. Không đưa API Secret vào log hoặc ứng dụng di động.
 
 ### 7. Kết nối ứng dụng di động
