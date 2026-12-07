@@ -1,0 +1,121 @@
+{
+  "planHash": "2d1bdb14877a832cb89f73d9ae107feed3bc19a64013396bbf8cae6ac2feb629",
+  "phase": "standalone",
+  "recordedAtUtc": "2026-12-07T17:03:15.1841818Z",
+  "retryCount": 0,
+  "resetBaseline": false,
+  "complete": true,
+  "result": {
+    "setupSucceeded": true,
+    "setupDurationMs": 18510,
+    "setupFailureOutput": null,
+    "assertions": [
+      {
+        "name": "tests-pass",
+        "kind": "process",
+        "verificationMethod": "test-results",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": 0,
+        "outputSample": "npm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm.\r\n\r\n\u003E appmobile-server@1.0.0 test\r\n\u003E node --test\r\n\r\nTAP version 13\r\n# Subtest: customer order access scopes new orders by id and legacy orders by email or username\r\nok 1 - customer order access scopes new orders by id and legacy orders by email or username\r\n  ---\r\n  duration_ms: 9.9533\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: user serialization never exposes the stored password\r\nok 2 - user serialization never exposes the stored password\r\n  ---\r\n  duration_ms: 0.1417\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: shipper assignment accepts numeric IDs stored as numbers or strings\r\nok 3 - shipper assignment accepts numeric IDs stored as numbers or strings\r\n  ---\r\n  duration_ms: 0.1093\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: order validation rejects missing data and non-positive prices\r\nok 4 - order validation rejects missing data and non-positive prices\r\n  ---\r\n  duration_ms: 0.2672\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: order photos are stored in an order-specific Cloudinary folder\r\nok 5 - order photos are stored in an order-specific Cloudinary folder\r\n  ---\r\n  duration_ms: 0.1881\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: Cloudinary image upload signs the order folder and returns its secure URL\r\nok 6 - Cloudinary image upload signs the order folder and returns its secure URL\r\n  ---\r\n  duration_ms: 12.9583\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: Cloudinary upload preserves provider details for forbidden responses\r\nok 7 - Cloudinary upload preserves provider details for forbidden responses\r\n  ---\r\n  duration_ms: 1.6336\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: order status categories recognize Vietnamese and legacy API values\r\nok 8 - order status categories recognize Vietnamese and legacy API values\r\n  ---\r\n  duration_ms: 0.1963\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: location freshness rejects stale, future, and invalid timestamps\r\nok 9 - location freshness rejects stale, future, and invalid timestamps\r\n  ---\r\n  duration_ms: 0.4075\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: route options sort by duration and mark the quickest route as recommended\r\nok 10 - route options sort by duration and mark the quickest route as recommended\r\n  ---\r\n  duration_ms: 2.0015\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: customer delivery estimates request and return real route polylines\r\nok 11 - customer delivery estimates request and return real route polylines\r\n  ---\r\n  duration_ms: 0.8779\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: shipper map coordinates reject invalid ranges and accept zero\r\nok 12 - shipper map coordinates reject invalid ranges and accept zero\r\n  ---\r\n  duration_ms: 0.2936\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: shipper map routes retain real polylines and recommend the quickest valid route\r\nok 13 - shipper map routes retain real polylines and recommend the quickest valid route\r\n  ---\r\n  duration_ms: 0.2502\r\n  type: \u0027test\u0027\r\n  ...\r\n# Subtest: shipper directions request HERE routes and never fabricate a route on provider failure\r\nok 14 - shipper directions request HERE routes and never fabricate a route on provider failure\r\n  ---\r\n  duration_ms: 0.6317\r\n  type: \u0027test\u0027\r\n  ...\r\n1..14\r\n# tests 14\r\n# suites 0\r\n# pass 14\r\n# fail 0\r\n# cancelled 0\r\n# skipped 0\r\n# todo 0\r\n# duration_ms 362.2332\r\n",
+        "durationMs": 2200,
+        "testResults": {
+          "testFramework": "unknown",
+          "runnerDetectedFrom": "none",
+          "testsTotal": 0,
+          "testsPassed": 0,
+          "testsFailed": 0,
+          "testsSkipped": 0,
+          "parseFailed": true
+        }
+      },
+      {
+        "name": "root-endpoint-200",
+        "kind": "http-probe",
+        "verificationMethod": "http-status",
+        "passed": true,
+        "timedOut": false,
+        "skipped": false,
+        "skippedReason": null,
+        "exitCode": null,
+        "outputSample": "HTTP 200\n{\u0022message\u0022:\u0022Welcome to the server\u0022}\n--- server output ---\nnpm warn Unknown env config \u0022scripts-prepend-node-path\u0022. This will stop working in the next major version of npm.\r\n\r\n\u003E appmobile-server@1.0.0 start\r\n\u003E node server.js\r\n\r\nServer is running on port 3100\r\n",
+        "durationMs": 2614
+      }
+    ],
+    "executions": [
+      {
+        "source": "setup[0]",
+        "resolvedExecutable": "C:\\nvm4w\\nodejs\\npm.cmd",
+        "args": [
+          "ci"
+        ],
+        "cwd": "E:\\\u0110NT\\AppMobile_server-main",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\nvm4w\\nodejs\\node.EXE",
+        "nodeVersion": "v22.16.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\nvm4w\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.6.0",
+        "cleanup": {
+          "RootProcessId": 9068,
+          "Completed": true,
+          "ProcessesObserved": 7,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "tests-pass",
+        "resolvedExecutable": "C:\\nvm4w\\nodejs\\npm.cmd",
+        "args": [
+          "test"
+        ],
+        "cwd": "E:\\\u0110NT\\AppMobile_server-main",
+        "env": {},
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\nvm4w\\nodejs\\node.EXE",
+        "nodeVersion": "v22.16.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\nvm4w\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.6.0",
+        "cleanup": {
+          "RootProcessId": 25540,
+          "Completed": true,
+          "ProcessesObserved": 8,
+          "ProcessesTerminated": 1,
+          "Failure": null
+        }
+      },
+      {
+        "source": "root-endpoint-200",
+        "resolvedExecutable": "C:\\nvm4w\\nodejs\\npm.cmd",
+        "args": [
+          "start"
+        ],
+        "cwd": "E:\\\u0110NT\\AppMobile_server-main",
+        "env": {
+          "PORT": "3100"
+        },
+        "prependPath": [],
+        "platform": "win32",
+        "nodeExecutable": "C:\\nvm4w\\nodejs\\node.EXE",
+        "nodeVersion": "v22.16.0",
+        "packageManager": "npm",
+        "packageManagerExecutable": "C:\\nvm4w\\nodejs\\npm.cmd",
+        "packageManagerVersion": "11.6.0",
+        "cleanup": {
+          "RootProcessId": 6324,
+          "Completed": true,
+          "ProcessesObserved": 7,
+          "ProcessesTerminated": 5,
+          "Failure": null
+        }
+      }
+    ]
+  }
+}

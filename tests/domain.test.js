@@ -14,6 +14,8 @@ import { isOrderAssignedToShipper } from '../src/utils/shipperOrderAccess.js';
 import { validateCreateOrderInput } from '../src/utils/orderValidation.js';
 import { getOrderPhotoUploadOptions } from '../src/utils/orderPhotoStorage.js';
 import { getOrderStatusCategory } from '../src/utils/orderStatus.js';
+import { uploadCloudinaryImage } from '../src/services/cloudinaryImageService.js';
+import { v2 as cloudinary } from 'cloudinary';
 import {
     buildShipperRouteOptions,
     getShipperDirections,
@@ -80,6 +82,84 @@ test('order photos are stored in an order-specific Cloudinary folder', () => {
             public_id: 'package-photo-2',
             overwrite: false,
             resource_type: 'image'
+        }
+    );
+});
+
+test('Cloudinary image upload signs the order folder and returns its secure URL', async () => {
+    const credentials = {
+        cloud_name: 'test-cloud',
+        api_key: 'test-api-key',
+        api_secret: 'test-api-secret'
+    };
+    let requestUrl;
+    let requestBody;
+
+    const secureUrl = await uploadCloudinaryImage({
+        buffer: Buffer.from('test-image'),
+        mimeType: 'image/jpeg',
+        credentials,
+        orderId: 'order-123',
+        photoIndex: 0,
+        fetchImpl: async (url, options) => {
+            requestUrl = url;
+            requestBody = options.body;
+            return {
+                ok: true,
+                status: 200,
+                headers: new Headers(),
+                text: async () => JSON.stringify({
+                    secure_url: 'https://res.cloudinary.com/test-cloud/image/upload/test.jpg'
+                })
+            };
+        }
+    });
+
+    const signedParameters = {
+        folder: 'ghtk/orders/order-123',
+        public_id: 'package-photo-1',
+        overwrite: false,
+        timestamp: Number(requestBody.get('timestamp'))
+    };
+    assert.equal(requestUrl, 'https://api.cloudinary.com/v1_1/test-cloud/image/upload');
+    assert.equal(requestBody.get('api_key'), credentials.api_key);
+    assert.equal(requestBody.get('overwrite'), 'false');
+    assert.equal(
+        requestBody.get('signature'),
+        cloudinary.utils.api_sign_request(signedParameters, credentials.api_secret)
+    );
+    assert.equal(requestBody.get('file').type, 'image/jpeg');
+    assert.equal(requestBody.get('file').name, 'package-photo-1.jpg');
+    assert.equal(secureUrl, 'https://res.cloudinary.com/test-cloud/image/upload/test.jpg');
+});
+
+test('Cloudinary upload preserves provider details for forbidden responses', async () => {
+    await assert.rejects(
+        uploadCloudinaryImage({
+            buffer: Buffer.from('test-image'),
+            mimeType: 'image/png',
+            credentials: {
+                cloud_name: 'test-cloud',
+                api_key: 'test-api-key',
+                api_secret: 'test-api-secret'
+            },
+            orderId: 'order-403',
+            photoIndex: 0,
+            fetchImpl: async () => ({
+                ok: false,
+                status: 403,
+                headers: new Headers({ 'x-request-id': 'test-request-id' }),
+                text: async () => JSON.stringify({
+                    error: { message: 'Upload permission denied', code: 'UPLOAD_FORBIDDEN' }
+                })
+            })
+        }),
+        (error) => {
+            assert.equal(error.http_code, 403);
+            assert.equal(error.message, 'Upload permission denied');
+            assert.equal(error.code, 'UPLOAD_FORBIDDEN');
+            assert.equal(error.request_id, 'test-request-id');
+            return true;
         }
     );
 });

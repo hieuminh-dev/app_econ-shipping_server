@@ -1,7 +1,7 @@
 import { db } from '../../config/firebase.js';
 import { v2 as cloudinary } from 'cloudinary';
 import { validateCreateOrderInput } from '../../utils/orderValidation.js';
-import { getOrderPhotoUploadOptions } from '../../utils/orderPhotoStorage.js';
+import { uploadCloudinaryImage } from '../../services/cloudinaryImageService.js';
 
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const MAX_ORDER_PHOTOS = 4;
@@ -90,32 +90,18 @@ const parseImageDataUrl = (dataUrl) => {
     };
 };
 
-const uploadImage = async (buffer, mimeType, orderId, photoIndex) => {
-    const config = {
-        cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
-        api_key: process.env.CLOUDINARY_API_KEY?.trim(),
-        api_secret: process.env.CLOUDINARY_API_SECRET?.trim()
-    };
-    if (!config.cloud_name || !config.api_key || !config.api_secret) {
-        const error = new Error('Cloudinary is not configured on the server.');
-        error.code = 'CLOUDINARY_NOT_CONFIGURED';
-        throw error;
-    }
-
-    cloudinary.config(config);
-
-    const dataUri = `data:${mimeType};base64,${buffer.toString('base64')}`;
-    const result = await cloudinary.uploader.upload(
-        dataUri,
-        getOrderPhotoUploadOptions(orderId, photoIndex)
-    );
-
-    if (!result?.secure_url) {
-        throw new Error('Cloudinary did not return a secure image URL.');
-    }
-
-    return result.secure_url;
-};
+const uploadImage = (buffer, mimeType, orderId, photoIndex) =>
+    uploadCloudinaryImage({
+        buffer,
+        mimeType,
+        orderId,
+        photoIndex,
+        credentials: {
+            cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+            api_key: process.env.CLOUDINARY_API_KEY?.trim(),
+            api_secret: process.env.CLOUDINARY_API_SECRET?.trim()
+        }
+    });
 
 const getNextOrderId = async () => {
     const timestamp = Date.now();
