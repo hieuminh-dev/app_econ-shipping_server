@@ -1,4 +1,5 @@
 import { db } from '../../config/firebase.js';
+import { geocodeShipperAddress } from '../../services/shipperMapService.js';
 import { getOrdersForCustomer, isOrderOwnedByCustomer } from '../../utils/customerOrderAccess.js';
 
 // Lấy danh sách đơn hàng của khách hàng
@@ -51,6 +52,34 @@ const getCustomerOrderDetails = async (req, res) => {
         console.error('Error getting customer order details:', error);
         res.status(500).json({
             error: error.message || 'Không thể lấy chi tiết đơn hàng'
+        });
+    }
+};
+
+const getCustomerOrderDestination = async (req, res) => {
+    try {
+        const orderRef = db.ref(`orders/${req.params.orderId}`);
+        const snapshot = await orderRef.once('value');
+        const order = snapshot.val();
+
+        if (!order) {
+            return res.status(404).json({ error: 'Không tìm thấy đơn hàng' });
+        }
+
+        if (!isOrderOwnedByCustomer(order, req.user)) {
+            return res.status(403).json({ error: 'Bạn không có quyền xem đơn hàng này' });
+        }
+
+        if (!order.recipient?.address) {
+            return res.status(422).json({ error: 'Đơn hàng chưa có địa chỉ người nhận' });
+        }
+
+        const destination = await geocodeShipperAddress(order.recipient.address);
+        return res.status(200).json(destination);
+    } catch (error) {
+        console.error('Customer order destination request failed:', error.code || error.message);
+        return res.status(error.statusCode || 502).json({
+            error: error.message || 'Không thể xác định vị trí người nhận'
         });
     }
 };
@@ -122,4 +151,9 @@ const getShipperLocation = async (req, res) => {
     }
 };
 
-export { getCustomerOrders, getCustomerOrderDetails, getShipperLocation };
+export {
+    getCustomerOrders,
+    getCustomerOrderDetails,
+    getCustomerOrderDestination,
+    getShipperLocation
+};

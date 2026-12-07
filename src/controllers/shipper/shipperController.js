@@ -1,4 +1,6 @@
 import { db } from '../../config/firebase.js';
+import { isOrderAssignedToShipper } from '../../utils/shipperOrderAccess.js';
+import { getOrderStatusCategory } from '../../utils/orderStatus.js';
 
 const isValidCoordinate = (value, min, max) => {
     if (value === null || value === undefined || value === '') {
@@ -33,7 +35,7 @@ const updateShipperLocation = async (req, res) => {
         }
 
         // Kiểm tra xem shipper có được phân công cho đơn hàng này không
-        if (Number(orderData.shipperId) !== Number(req.user.idUser)) {
+        if (!isOrderAssignedToShipper(orderData, req.user.idUser)) {
             return res.status(403).json({
                 error: 'Bạn không được phân công cho đơn hàng này'
             });
@@ -107,9 +109,8 @@ const updateShipperLocationPeriodic = async (req, res) => {
         
         if (orders) {
             Object.entries(orders).forEach(([orderId, orderData]) => {
-                // Kiểm tra nếu đơn hàng được giao bởi shipper này và đang trong trạng thái đang giao hoặc đã duyệt
-                if (Number(orderData.shipperId) === Number(shipperId) && 
-                    (orderData.status === 'delivering' || orderData.status === 'approved' || orderData.status === 'Đang giao' || orderData.status === 'Đang vận chuyển')) {
+                if (isOrderAssignedToShipper(orderData, shipperId) &&
+                    getOrderStatusCategory(orderData.status) === 'shipping') {
                     const orderRef = db.ref(`orders/${orderId}`);
                     // Cập nhật vị trí shipper trong đơn hàng với đúng cấu trúc
                     updatePromises.push(orderRef.update({
@@ -128,10 +129,7 @@ const updateShipperLocationPeriodic = async (req, res) => {
         }
 
         // Trả về kết quả thành công
-        let updatedCount = 0;
-        if (orders) {
-            updatedCount = updatePromises ? updatePromises.length : 0;
-        }
+        const updatedCount = updatePromises.length;
         
         res.status(200).json({
             message: 'Đã cập nhật vị trí shipper thành công',
@@ -234,7 +232,7 @@ const updateOrderStatus = async (req, res) => {
         }
 
         // Kiểm tra xem đơn hàng có được phân công cho shipper với shipperId = idUser không
-        if (!orderData.shipperId || orderData.shipperId !== userData.idUser) {
+        if (!isOrderAssignedToShipper(orderData, userData.idUser)) {
             return res.status(403).json({
                 error: 'You are not assigned to this order'
             });
@@ -281,7 +279,7 @@ const getOrderDetails = async (req, res) => {
         }
 
         // Kiểm tra xem đơn hàng có được phân công cho shipper với shipperId = idUser không
-        if (!orderData.shipperId || orderData.shipperId !== userData.idUser) {
+        if (!isOrderAssignedToShipper(orderData, userData.idUser)) {
             return res.status(403).json({
                 error: 'You are not assigned to this order'
             });

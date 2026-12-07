@@ -8,6 +8,7 @@ export const isLocationFresh = (updatedAt, now = Date.now()) => {
 export const buildRouteOptions = (routes, now = Date.now()) => {
     const options = routes
         .map((route, index) => {
+            const sections = Array.isArray(route.sections) ? route.sections : [];
             const summary = route.sections?.reduce(
                 (total, section) => ({
                     distanceMeters: total.distanceMeters + (section.summary?.length || 0),
@@ -15,8 +16,11 @@ export const buildRouteOptions = (routes, now = Date.now()) => {
                 }),
                 { distanceMeters: 0, durationSeconds: 0 }
             );
+            const polylines = sections
+                .map((section) => section.polyline)
+                .filter((polyline) => typeof polyline === 'string' && polyline.length > 0);
 
-            if (!summary?.distanceMeters || !summary.durationSeconds) {
+            if (!summary?.distanceMeters || !summary.durationSeconds || polylines.length === 0) {
                 return null;
             }
 
@@ -24,6 +28,7 @@ export const buildRouteOptions = (routes, now = Date.now()) => {
                 id: index + 1,
                 distanceMeters: summary.distanceMeters,
                 durationSeconds: summary.durationSeconds,
+                polylines,
                 estimatedArrival: new Date(now + summary.durationSeconds * 1000).toISOString()
             };
         })
@@ -89,7 +94,7 @@ export const getDeliveryEstimate = async ({ order, now = Date.now() }) => {
     routeUrl.searchParams.set('routingMode', 'fast');
     routeUrl.searchParams.set('departureTime', 'now');
     routeUrl.searchParams.set('alternatives', '2');
-    routeUrl.searchParams.set('return', 'summary');
+    routeUrl.searchParams.set('return', 'polyline,summary');
     routeUrl.searchParams.set('apikey', apiKey);
 
     const routeResponse = await fetch(routeUrl, {

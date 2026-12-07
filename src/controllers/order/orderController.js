@@ -1,11 +1,6 @@
 import { db } from '../../config/firebase.js';
 import { v2 as cloudinary } from 'cloudinary';
-
-cloudinary.config({
-    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-    api_key: process.env.CLOUDINARY_API_KEY,
-    api_secret: process.env.CLOUDINARY_API_SECRET
-});
+import { validateCreateOrderInput } from '../../utils/orderValidation.js';
 
 const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const MAX_ORDER_PHOTOS = 4;
@@ -29,11 +24,18 @@ const parseImageDataUrl = (dataUrl) => {
 };
 
 const uploadImage = (buffer) => {
-    if (!process.env.CLOUDINARY_CLOUD_NAME ||
-        !process.env.CLOUDINARY_API_KEY ||
-        !process.env.CLOUDINARY_API_SECRET) {
-        throw new Error('Cloudinary is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.');
+    const config = {
+        cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+        api_key: process.env.CLOUDINARY_API_KEY?.trim(),
+        api_secret: process.env.CLOUDINARY_API_SECRET?.trim()
+    };
+    if (!config.cloud_name || !config.api_key || !config.api_secret) {
+        const error = new Error('Cloudinary is not configured on the server.');
+        error.code = 'CLOUDINARY_NOT_CONFIGURED';
+        throw error;
     }
+
+    cloudinary.config(config);
 
     return new Promise((resolve, reject) => {
         const upload = cloudinary.uploader.upload_stream(
@@ -87,25 +89,14 @@ const createOrder = async (req, res) => {
 
         const username = req.user.userName; // Lấy username từ thông tin người dùng đã xác thực
 
-        // Validate required fields
-        const missingFields = [];
-        if (!orderName) missingFields.push('orderName');
-        if (!price) missingFields.push('price');
-        if (!recipient) missingFields.push('recipient');
-        if (!sender) missingFields.push('sender');
-
-        if (missingFields.length > 0) {
-            return res.status(400).json({
-                error: `Missing required fields: ${missingFields.join(', ')}`
-            });
-        }
-
-        // Validate recipient and sender information
-        if (!recipient.name || !recipient.phone || !recipient.address ||
-            !sender.name || !sender.phone || !sender.address ) {
-            return res.status(400).json({
-                error: 'Missing recipient or sender information'
-            });
+        const validationError = validateCreateOrderInput({
+            orderName,
+            price,
+            recipient,
+            sender
+        });
+        if (validationError) {
+            return res.status(400).json({ error: validationError });
         }
 
         const orderId = await getNextOrderId();
@@ -134,9 +125,17 @@ const createOrder = async (req, res) => {
             try {
                 photoUrls = await Promise.all(imageBuffers.map(uploadImage));
             } catch (error) {
-                console.error('Error uploading order photos to Cloudinary:', error);
-                return res.status(502).json({
-                    error: 'Could not upload order photos. Check Cloudinary configuration and try again.'
+                console.error('Error uploading order photos to Cloudinary:', {
+                    code: error.code || 'CLOUDINARY_UPLOAD_FAILED',
+                    httpCode: error.http_code || null,
+                    message: error.message || 'Unknown Cloudinary error'
+                });
+                const isNotConfigured = error.code === 'CLOUDINARY_NOT_CONFIGURED';
+                return res.status(isNotConfigured ? 503 : 502).json({
+                    code: isNotConfigured ? 'CLOUDINARY_NOT_CONFIGURED' : 'CLOUDINARY_UPLOAD_FAILED',
+                    error: isNotConfigured
+                        ? 'Dịch vụ lưu ảnh chưa được cấu hình trên máy chủ. Vui lòng liên hệ quản trị viên.'
+                        : 'Không thể tải ảnh lên dịch vụ lưu trữ. Vui lòng thử lại sau.'
                 });
             }
         }
@@ -148,7 +147,7 @@ const createOrder = async (req, res) => {
             description,
             orderName,
             packagePhotos: photoUrls,
-            price,
+            price: Number(price),
             recipient,
             sender,
             username,

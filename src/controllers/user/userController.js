@@ -1,4 +1,6 @@
 import { db } from '../../config/firebase.js';
+import { getOrdersForCustomer } from '../../utils/customerOrderAccess.js';
+import { getOrderStatusCategory } from '../../utils/orderStatus.js';
 
 // Lấy thông tin người dùng và thống kê đơn hàng
 const getUserInfo = async (req, res) => {
@@ -25,21 +27,14 @@ const getUserInfo = async (req, res) => {
             const { username } = req.user;
             
             // Lọc đơn hàng của khách hàng
-            const customerOrders = Object.values(orders).filter(order => order.username === username);
+            const customerOrders = getOrdersForCustomer(orders, req.user);
             
-            // Đếm số đơn hàng theo trạng thái
-            const pendingOrders = customerOrders.filter(order => 
-                order.status !== 'delivered' && 
-                order.status !== 'completed' && 
-                order.status !== 'Đã giao' && 
-                order.status !== 'Hoàn thành'
-            ).length;
-            
-            const completedOrders = customerOrders.filter(order => 
-                order.status === 'delivered' || 
-                order.status === 'completed' || 
-                order.status === 'Đã giao' || 
-                order.status === 'Hoàn thành'
+            const pendingOrders = customerOrders.filter((order) => {
+                const category = getOrderStatusCategory(order.status);
+                return category === 'pending' || category === 'shipping';
+            }).length;
+            const completedOrders = customerOrders.filter(
+                (order) => getOrderStatusCategory(order.status) === 'completed'
             ).length;
             
             return res.status(200).json({
@@ -57,18 +52,11 @@ const getUserInfo = async (req, res) => {
             );
             
             // Đếm số đơn hàng theo trạng thái
-            const deliveringOrders = shipperOrders.filter(order => 
-                order.status === 'delivering' || 
-                order.status === 'approved' || 
-                order.status === 'Đang giao' || 
-                order.status === 'Đang vận chuyển'
+            const deliveringOrders = shipperOrders.filter(
+                (order) => getOrderStatusCategory(order.status) === 'shipping'
             ).length;
-            
-            const completedOrders = shipperOrders.filter(order => 
-                order.status === 'delivered' || 
-                order.status === 'completed' || 
-                order.status === 'Đã giao' || 
-                order.status === 'Hoàn thành'
+            const completedOrders = shipperOrders.filter(
+                (order) => getOrderStatusCategory(order.status) === 'completed'
             ).length;
             
             return res.status(200).json({

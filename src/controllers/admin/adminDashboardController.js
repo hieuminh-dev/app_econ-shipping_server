@@ -1,5 +1,6 @@
 import { db } from '../../config/firebase.js';
 import userModel from '../../models/auth/userModel.js';
+import { getOrderStatusCategory } from '../../utils/orderStatus.js';
 
 // Lấy tổng số người dùng và tổng số đơn hàng cho dashboard admin
 const getDashboardStats = async (req, res) => {
@@ -22,10 +23,11 @@ const getDashboardStats = async (req, res) => {
         const snapshot = await ordersRef.once('value');
         const orders = snapshot.val();
         
-        // Lọc đơn hàng có trạng thái 'pending'
         let pendingOrders = 0;
         if (orders) {
-            pendingOrders = Object.values(orders).filter(order => order.status === 'Chờ xác nhận').length;
+            pendingOrders = Object.values(orders).filter(
+                (order) => getOrderStatusCategory(order.status) === 'pending'
+            ).length;
         }
 
         // Trả về kết quả

@@ -1,11 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRouteOptions, isLocationFresh } from '../src/services/deliveryEstimateService.js';
+import {
+    buildRouteOptions,
+    getDeliveryEstimate,
+    isLocationFresh
+} from '../src/services/deliveryEstimateService.js';
 import {
     getOrdersForCustomer,
     isOrderOwnedByCustomer
 } from '../src/utils/customerOrderAccess.js';
 import { serializeUser } from '../src/utils/userSerialization.js';
+import { isOrderAssignedToShipper } from '../src/utils/shipperOrderAccess.js';
+import { validateCreateOrderInput } from '../src/utils/orderValidation.js';
+import { getOrderStatusCategory } from '../src/utils/orderStatus.js';
+import {
+    buildShipperRouteOptions,
+    getShipperDirections,
+    parseMapCoordinates
+} from '../src/services/shipperMapService.js';
 
 test('customer order access scopes new orders by id and legacy orders by email or username', () => {
     const customer = { idUser: 7, email: 'person@example.com', username: 'person' };
@@ -33,6 +45,41 @@ test('user serialization never exposes the stored password', () => {
     );
 });
 
+test('shipper assignment accepts numeric IDs stored as numbers or strings', () => {
+    assert.equal(isOrderAssignedToShipper({ shipperId: '42' }, 42), true);
+    assert.equal(isOrderAssignedToShipper({ shipperId: 7 }, '7'), true);
+    assert.equal(isOrderAssignedToShipper({ shipperId: 7 }, 8), false);
+    assert.equal(isOrderAssignedToShipper({ shipperId: null }, 0), false);
+});
+
+test('order validation rejects missing data and non-positive prices', () => {
+    const validOrder = {
+        orderName: 'Package',
+        price: 25000,
+        sender: { name: 'Sender', phone: '0123456789', address: 'Sender address' },
+        recipient: { name: 'Receiver', phone: '0987654321', address: 'Receiver address' }
+    };
+
+    assert.equal(validateCreateOrderInput(validOrder), null);
+    assert.match(validateCreateOrderInput({ ...validOrder, price: 0 }), /positive number/);
+    assert.match(
+        validateCreateOrderInput({
+            ...validOrder,
+            sender: { ...validOrder.sender, address: ' ' }
+        }),
+        /Missing recipient or sender information/
+    );
+});
+
+test('order status categories recognize Vietnamese and legacy API values', () => {
+    assert.equal(getOrderStatusCategory('Chờ xác nhận'), 'pending');
+    assert.equal(getOrderStatusCategory('approved'), 'shipping');
+    assert.equal(getOrderStatusCategory('Đang giao'), 'shipping');
+    assert.equal(getOrderStatusCategory('Đã giao'), 'completed');
+    assert.equal(getOrderStatusCategory('Đã huỷ'), 'cancelled');
+    assert.equal(getOrderStatusCategory('unknown'), 'unknown');
+});
+
 test('location freshness rejects stale, future, and invalid timestamps', () => {
     const now = Date.parse('2026-06-01T12:00:00.000Z');
     assert.equal(isLocationFresh('2026-06-01T11:55:00.000Z', now), true);
@@ -43,19 +90,162 @@ test('location freshness rejects stale, future, and invalid timestamps', () => {
 
 test('route options sort by duration and mark the quickest route as recommended', () => {
     const routes = [
-        { sections: [{ summary: { length: 4200, duration: 900 } }] },
-        { sections: [{ summary: { length: 5000, duration: 600 } }] }
+        { sections: [{ summary: { length: 4200, duration: 900 }, polyline: 'slow-route' }] },
+        { sections: [{ summary: { length: 5000, duration: 600 }, polyline: 'fast-route' }] },
+        { sections: [{ summary: { length: 3000, duration: 300 } }] }
     ];
 
     assert.deepEqual(
         buildRouteOptions(routes, Date.parse('2026-06-01T12:00:00.000Z')).map((route) => ({
             id: route.id,
             durationSeconds: route.durationSeconds,
+            polylines: route.polylines,
             recommended: route.recommended
         })),
         [
-            { id: 2, durationSeconds: 600, recommended: true },
-            { id: 1, durationSeconds: 900, recommended: false }
+            { id: 2, durationSeconds: 600, polylines: ['fast-route'], recommended: true },
+            { id: 1, durationSeconds: 900, polylines: ['slow-route'], recommended: false }
         ]
     );
+});
+
+test('customer delivery estimates request and return real route polylines', async () => {
+    const originalFetch = global.fetch;
+    const originalApiKey = process.env.HERE_API_KEY;
+    const requestedUrls = [];
+
+    process.env.HERE_API_KEY = 'test-here-key';
+    global.fetch = async (input) => {
+        const url = new URL(input);
+        requestedUrls.push(url);
+
+        if (url.hostname === 'geocode.search.hereapi.com') {
+            return {
+                ok: true,
+                json: async () => ({ items: [{ position: { lat: 10.2, lng: 106.3 } }] })
+            };
+        }
+
+        return {
+            ok: true,
+            json: async () => ({
+                routes: [{
+                    sections: [{
+                        summary: { length: 2400, duration: 420 },
+                        polyline: 'customer-route'
+                    }]
+                }]
+            })
+        };
+    };
+
+    try {
+        const estimate = await getDeliveryEstimate({
+            order: {
+                recipient: { address: 'Receiver address' },
+                shipperLocation: {
+                    latitude: 10.1,
+                    longitude: 106.2,
+                    updatedAt: '2026-06-01T11:55:00.000Z'
+                }
+            },
+            now: Date.parse('2026-06-01T12:00:00.000Z')
+        });
+
+        const routeRequest = requestedUrls.find((url) => url.hostname === 'router.hereapi.com');
+        assert.equal(routeRequest.searchParams.get('return'), 'polyline,summary');
+        assert.deepEqual(estimate.routes[0].polylines, ['customer-route']);
+        assert.equal(estimate.routes[0].recommended, true);
+    } finally {
+        global.fetch = originalFetch;
+        if (originalApiKey === undefined) delete process.env.HERE_API_KEY;
+        else process.env.HERE_API_KEY = originalApiKey;
+    }
+});
+
+test('shipper map coordinates reject invalid ranges and accept zero', () => {
+    assert.deepEqual(parseMapCoordinates('0', '0'), { latitude: 0, longitude: 0 });
+    assert.throws(() => parseMapCoordinates('', '10'), /Tọa độ không hợp lệ/);
+    assert.throws(() => parseMapCoordinates('91', '10'), /Tọa độ không hợp lệ/);
+    assert.throws(() => parseMapCoordinates('10', '-181'), /Tọa độ không hợp lệ/);
+});
+
+test('shipper map routes retain real polylines and recommend the quickest valid route', () => {
+    const routes = buildShipperRouteOptions([
+        {
+            sections: [{
+                summary: { length: 4200, duration: 900 },
+                polyline: 'slow-route'
+            }]
+        },
+        {
+            sections: [{
+                summary: { length: 5000, duration: 600 },
+                polyline: 'fast-route'
+            }]
+        },
+        {
+            sections: [{
+                summary: { length: 0, duration: 0 },
+                polyline: 'invalid-route'
+            }]
+        }
+    ]);
+
+    assert.deepEqual(
+        routes.map(({ distanceMeters, durationSeconds, polylines, recommended }) => ({
+            distanceMeters,
+            durationSeconds,
+            polylines,
+            recommended
+        })),
+        [
+            { distanceMeters: 5000, durationSeconds: 600, polylines: ['fast-route'], recommended: true },
+            { distanceMeters: 4200, durationSeconds: 900, polylines: ['slow-route'], recommended: false }
+        ]
+    );
+});
+
+test('shipper directions request HERE routes and never fabricate a route on provider failure', async () => {
+    const originalFetch = global.fetch;
+    const originalApiKey = process.env.HERE_API_KEY;
+    const requestedUrl = {};
+
+    process.env.HERE_API_KEY = 'test-here-key';
+    global.fetch = async (input) => {
+        requestedUrl.value = new URL(input);
+        return {
+            ok: true,
+            json: async () => ({
+                routes: [{
+                    sections: [{
+                        summary: { length: 2400, duration: 420 },
+                        polyline: 'encoded-here-route'
+                    }]
+                }]
+            })
+        };
+    };
+
+    try {
+        const result = await getShipperDirections('10.1', '106.2', '10.2', '106.3');
+        assert.equal(requestedUrl.value.hostname, 'router.hereapi.com');
+        assert.equal(requestedUrl.value.searchParams.get('origin'), '10.1,106.2');
+        assert.equal(requestedUrl.value.searchParams.get('destination'), '10.2,106.3');
+        assert.equal(result.routes[0].polylines[0], 'encoded-here-route');
+        assert.equal(result.routes[0].recommended, true);
+
+        global.fetch = async () => ({
+            ok: true,
+            json: async () => ({ routes: [] })
+        });
+        await assert.rejects(
+            getShipperDirections('10.1', '106.2', '10.2', '106.3'),
+            { code: 'ROUTE_NOT_FOUND' }
+        );
+    } finally {
+        global.fetch = originalFetch;
+        if (originalApiKey === undefined) delete process.env.HERE_API_KEY;
+        else process.env.HERE_API_KEY = originalApiKey;
+    }
 });

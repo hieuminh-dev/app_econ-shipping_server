@@ -83,6 +83,7 @@ Render Free phù hợp để demo/thử nghiệm. Web service có thể ngủ kh
 Trước khi đưa mã lên GitHub:
 
 - Thu hồi service-account key Firebase đã từng được chia sẻ/đưa vào workspace và tạo key mới.
+- Thu hồi/rotate HERE API key cũ nếu key này từng được nhúng trong ứng dụng di động; chỉ cấu hình key mới trong backend.
 - Không commit `.env`, Firebase JSON key, Cloudinary API Secret hoặc các credential khác.
 - Nếu key từng nằm trong Git history, xóa file khỏi repo là chưa đủ: phải thu hồi key cũ.
 - Backend hiện lưu mật khẩu người dùng dạng rõ trong Realtime Database. Không dùng cho người dùng/dữ liệu thật trước khi chuyển sang Firebase Authentication hoặc cơ chế lưu mật khẩu an toàn.
@@ -173,9 +174,12 @@ Route API được đăng ký tại `server.js`:
 - `POST /api/orders` (cần JWT; ảnh đơn hàng được upload lên Cloudinary)
 - `/api/admin/*`, `/api/customer/*`, `/api/shipper/*`, `/api/user/*`
 - `POST /api/customer/assistant` (JWT customer; Gemini trả lời dựa trên đơn của tài khoản)
-- `GET /api/customer/orders/:orderId/estimate` (JWT customer; HERE cần GPS shipper cập nhật trong vòng 15 phút)
+- `GET /api/customer/orders/:orderId/destination` (JWT customer; chỉ geocode địa chỉ thuộc đơn của khách hàng đó)
+- `GET /api/customer/orders/:orderId/estimate` (JWT customer; trả ETA và polyline tuyến; HERE cần GPS shipper cập nhật trong vòng 15 phút)
+- `GET /api/shipper/map/geocode?address=...`, `/api/shipper/map/reverse-geocode?lat=...&long=...` and `/api/shipper/map/directions?...` (JWT shipper; HERE key chỉ được dùng phía backend)
 
 Sau khi tạo một đơn có ảnh, kiểm tra response có `packagePhotos` là các URL HTTPS Cloudinary; kiểm tra folder `ghtk/orders` trong Cloudinary Console.
+Nếu API tạo đơn trả `CLOUDINARY_NOT_CONFIGURED` hoặc `CLOUDINARY_UPLOAD_FAILED`, kiểm tra ba biến Cloudinary trong Render Environment và xem log của Web Service để biết mã lỗi provider. Không đưa API Secret vào log hoặc ứng dụng di động.
 
 ### 7. Kết nối ứng dụng di động
 

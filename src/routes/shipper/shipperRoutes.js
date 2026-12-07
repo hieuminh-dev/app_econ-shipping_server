@@ -1,5 +1,6 @@
 import express from 'express';
 import { getAssignedOrders, updateOrderStatus, getOrderDetails, updateShipperLocation, updateShipperLocationPeriodic } from '../../controllers/shipper/shipperController.js';
+import { geocodeAddress, reverseGeocodeLocation, getDirections } from '../../controllers/shipper/shipperMapController.js';
 import { checkShipper } from '../../middleware/shipperMiddleware.js';
 
 const router = express.Router();
@@ -18,5 +19,9 @@ router.put('/orders/:orderId/location', checkShipper, updateShipperLocation);
 
 // Cập nhật vị trí shipper định kỳ (mỗi phút)
 router.put('/location/current', checkShipper, updateShipperLocationPeriodic);
+
+router.get('/map/geocode', checkShipper, geocodeAddress);
+router.get('/map/reverse-geocode', checkShipper, reverseGeocodeLocation);
+router.get('/map/directions', checkShipper, getDirections);
 
 export default router;
