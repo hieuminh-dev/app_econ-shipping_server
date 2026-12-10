@@ -77,8 +77,6 @@ const updateShipperLocationPeriodic = async (req, res) => {
             longitude = req.body.longitude;
         }
         
-        const timestamp = req.body.timestamp;
-
         if (!isValidCoordinate(latitude, -90, 90) ||
             !isValidCoordinate(longitude, -180, 180)) {
             return res.status(400).json({
@@ -93,7 +91,7 @@ const updateShipperLocationPeriodic = async (req, res) => {
         const locationData = {
             latitude,
             longitude,
-            updatedAt: timestamp ? new Date(timestamp).getTime() : Date.now()
+            updatedAt: Date.now()
         };
         
         // Không cần cập nhật vị trí hiện tại của shipper vào một đơn hàng cụ thể
