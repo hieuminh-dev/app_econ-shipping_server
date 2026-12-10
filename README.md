@@ -30,7 +30,7 @@ CLOUDINARY_API_KEY=<api key>
 CLOUDINARY_API_SECRET=<api secret>
 GEMINI_API_KEY=<Gemini API key>
 GEMINI_MODEL=gemini-2.5-flash
-HERE_API_KEY=<HERE API key>
+# NOMINATIM_CONTACT_EMAIL=<contact email, optional>
 ```
 
 Tạo JWT secret bằng PowerShell:
@@ -40,7 +40,7 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('hex'))"
 ```
 
 Lấy `cloud name`, `API Key` và `API Secret` trong Cloudinary Console. Chỉ giữ `API Secret` trong backend; không đặt các thông tin này trong app di động.
-Lấy `GEMINI_API_KEY` từ Google AI Studio và `HERE_API_KEY` từ HERE Developer Portal. Hai khóa này chỉ được cấu hình phía backend. Trợ lý chỉ nhận mã đơn, tên đơn, phí, trạng thái và ngày tạo của tối đa 20 đơn thuộc khách hàng đang đăng nhập. ETA dùng địa chỉ người nhận cùng vị trí GPS shipper được cập nhật trong 15 phút gần nhất; kết quả là ước tính, không phải cam kết.
+Lấy `GEMINI_API_KEY` từ Google AI Studio. Geocoding dùng OpenStreetMap Nominatim và tìm tuyến dùng OSRM công cộng, không cần API key hoặc thẻ thanh toán. Có thể đặt `NOMINATIM_CONTACT_EMAIL` để kèm email liên hệ trong User-Agent. Nominatim giới hạn tối đa một yêu cầu mỗi giây; dịch vụ công cộng không có SLA và chỉ phù hợp lưu lượng thấp/thử nghiệm. Nếu cần vận hành production, hãy dùng nhà cung cấp có SLA hoặc tự host dịch vụ bản đồ. Trợ lý chỉ nhận mã đơn, tên đơn, phí, trạng thái và ngày tạo của tối đa 20 đơn thuộc khách hàng đang đăng nhập. ETA dùng địa chỉ người nhận cùng vị trí GPS shipper được cập nhật trong 15 phút gần nhất; đây là ước tính, không phải cam kết.
 
 ### 3. Cài và chạy
 
@@ -83,7 +83,7 @@ Render Free phù hợp để demo/thử nghiệm. Web service có thể ngủ kh
 Trước khi đưa mã lên GitHub:
 
 - Thu hồi service-account key Firebase đã từng được chia sẻ/đưa vào workspace và tạo key mới.
-- Thu hồi/rotate HERE API key cũ nếu key này từng được nhúng trong ứng dụng di động; chỉ cấu hình key mới trong backend.
+- Nếu HERE API key cũ từng được nhúng trong ứng dụng di động hoặc bị lộ, hãy thu hồi key đó.
 - Không commit `.env`, Firebase JSON key, Cloudinary API Secret hoặc các credential khác.
 - Nếu key từng nằm trong Git history, xóa file khỏi repo là chưa đủ: phải thu hồi key cũ.
 - Backend hiện lưu mật khẩu người dùng dạng rõ trong Realtime Database. Không dùng cho người dùng/dữ liệu thật trước khi chuyển sang Firebase Authentication hoặc cơ chế lưu mật khẩu an toàn.
@@ -154,7 +154,7 @@ Trong cùng trang **Environment**, thêm các biến sau (dùng giá trị thậ
 | `CLOUDINARY_API_SECRET` | API Secret trong Cloudinary Console |
 | `GEMINI_API_KEY` | Gemini API key; chỉ lưu trong Environment của Render |
 | `GEMINI_MODEL` | (Tùy chọn) mặc định `gemini-2.5-flash` |
-| `HERE_API_KEY` | HERE API key cho geocoding và tuyến đường; chỉ lưu trong Environment của Render |
+| `NOMINATIM_CONTACT_EMAIL` | (Tùy chọn) email liên hệ được gửi kèm User-Agent tới Nominatim |
 
 Không cần tự đặt `PORT`; Render cấp cổng và server đã đọc `process.env.PORT`. Chọn **Save, rebuild, and deploy** sau khi cập nhật cấu hình.
 
@@ -173,10 +173,11 @@ Route API được đăng ký tại `server.js`:
 - `POST /api/register`, `POST /api/login`
 - `POST /api/orders` (cần JWT; ảnh đơn hàng được upload lên Cloudinary)
 - `/api/admin/*`, `/api/customer/*`, `/api/shipper/*`, `/api/user/*`
+- `GET/PUT /api/user/customer/profile` (JWT customer) and `GET/PUT /api/user/shipper/profile` (JWT shipper) for updating display name, phone, and contact address. Email remains read-only.
 - `POST /api/customer/assistant` (JWT customer; Gemini trả lời dựa trên đơn của tài khoản)
 - `GET /api/customer/orders/:orderId/destination` (JWT customer; chỉ geocode địa chỉ thuộc đơn của khách hàng đó)
-- `GET /api/customer/orders/:orderId/estimate` (JWT customer; trả ETA và polyline tuyến; HERE cần GPS shipper cập nhật trong vòng 15 phút)
-- `GET /api/shipper/map/geocode?address=...`, `/api/shipper/map/reverse-geocode?lat=...&long=...` and `/api/shipper/map/directions?...` (JWT shipper; HERE key chỉ được dùng phía backend)
+- `GET /api/customer/orders/:orderId/estimate` (JWT customer; trả ETA và polyline tuyến, yêu cầu GPS shipper cập nhật trong vòng 15 phút)
+- `GET /api/shipper/map/geocode?address=...`, `/api/shipper/map/reverse-geocode?lat=...&long=...` and `/api/shipper/map/directions?...` (JWT shipper; dùng OpenStreetMap Nominatim và OSRM)
 
 Sau khi tạo một đơn có ảnh, kiểm tra response có `packagePhotos` là các URL HTTPS Cloudinary; vào **Media Library → ghtk → orders → <orderId>** để xem ảnh. Cấu trúc folder được Cloudinary tạo tự động khi upload thành công, không cần tạo thủ công trước.
 Nếu API tạo đơn trả `CLOUDINARY_NOT_CONFIGURED` hoặc `CLOUDINARY_UPLOAD_FAILED`, kiểm tra ba biến Cloudinary trong Render Environment và xem log của Web Service để biết mã lỗi provider. Không đưa API Secret vào log hoặc ứng dụng di động.
@@ -199,5 +200,5 @@ Các đơn cũ có ảnh lưu cục bộ/URL server cũ không tự chuyển san
 - Thu hồi credential đã bị lộ; tạo secret mới không làm credential cũ mất hiệu lực.
 - CORS hiện mở cho mọi origin; nếu mở rộng thành web app, giới hạn origin theo nhu cầu.
 - Render Free có thể ngủ và không phù hợp làm production backend có yêu cầu sẵn sàng cao.
-- Trợ lý đơn hàng cần `GEMINI_API_KEY`; ETA cần `HERE_API_KEY` và dữ liệu GPS mới của shipper. Khi chưa cấu hình hoặc chưa có vị trí GPS, endpoint trả lỗi rõ ràng thay vì tự tạo câu trả lời/ETA.
+- Trợ lý đơn hàng cần `GEMINI_API_KEY`; ETA cần dịch vụ định tuyến công cộng và dữ liệu GPS mới của shipper. Dịch vụ bản đồ có giới hạn tốc độ và không có SLA.
 - Cloudinary là dịch vụ độc lập; theo dõi quota miễn phí và backup/xuất dữ liệu quan trọng theo yêu cầu ứng dụng.

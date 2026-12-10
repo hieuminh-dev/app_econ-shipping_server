@@ -1,3 +1,5 @@
+import { geocodeShipperAddress, getShipperDirections } from './shipperMapService.js';
+
 export const isLocationFresh = (updatedAt, now = Date.now()) => {
     const timestamp = typeof updatedAt === 'number' ? updatedAt : Date.parse(updatedAt);
     return Number.isFinite(timestamp) &&
@@ -8,28 +10,24 @@ export const isLocationFresh = (updatedAt, now = Date.now()) => {
 export const buildRouteOptions = (routes, now = Date.now()) => {
     const options = routes
         .map((route, index) => {
-            const sections = Array.isArray(route.sections) ? route.sections : [];
-            const summary = route.sections?.reduce(
-                (total, section) => ({
-                    distanceMeters: total.distanceMeters + (section.summary?.length || 0),
-                    durationSeconds: total.durationSeconds + (section.summary?.duration || 0)
-                }),
-                { distanceMeters: 0, durationSeconds: 0 }
-            );
-            const polylines = sections
-                .map((section) => section.polyline)
-                .filter((polyline) => typeof polyline === 'string' && polyline.length > 0);
+            const distanceMeters = Number(route?.distanceMeters);
+            const durationSeconds = Number(route?.durationSeconds);
+            const polylines = Array.isArray(route?.polylines)
+                ? route.polylines.filter((polyline) => typeof polyline === 'string' && polyline.length > 0)
+                : [];
 
-            if (!summary?.distanceMeters || !summary.durationSeconds || polylines.length === 0) {
+            if (!Number.isFinite(distanceMeters) || distanceMeters <= 0 ||
+                !Number.isFinite(durationSeconds) || durationSeconds <= 0 ||
+                polylines.length === 0) {
                 return null;
             }
 
             return {
-                id: index + 1,
-                distanceMeters: summary.distanceMeters,
-                durationSeconds: summary.durationSeconds,
+                id: route.id || index + 1,
+                distanceMeters,
+                durationSeconds,
                 polylines,
-                estimatedArrival: new Date(now + summary.durationSeconds * 1000).toISOString()
+                estimatedArrival: new Date(now + durationSeconds * 1000).toISOString()
             };
         })
         .filter(Boolean)
@@ -42,18 +40,16 @@ export const buildRouteOptions = (routes, now = Date.now()) => {
 };
 
 const parseCoordinate = (value) => {
+    if ((typeof value !== 'number' && typeof value !== 'string') ||
+        (typeof value === 'string' && !value.trim())) {
+        return null;
+    }
+
     const coordinate = Number(value);
     return Number.isFinite(coordinate) ? coordinate : null;
 };
 
 export const getDeliveryEstimate = async ({ order, now = Date.now() }) => {
-    const apiKey = process.env.HERE_API_KEY;
-    if (!apiKey) {
-        const error = new Error('HERE_API_KEY is not configured');
-        error.code = 'ROUTING_NOT_CONFIGURED';
-        throw error;
-    }
-
     const latitude = parseCoordinate(order.shipperLocation?.latitude);
     const longitude = parseCoordinate(order.shipperLocation?.longitude);
     if (latitude === null || longitude === null ||
@@ -63,51 +59,25 @@ export const getDeliveryEstimate = async ({ order, now = Date.now() }) => {
         throw error;
     }
 
-    const geocodeUrl = new URL('https://geocode.search.hereapi.com/v1/geocode');
-    geocodeUrl.searchParams.set('q', order.recipient.address);
-    geocodeUrl.searchParams.set('limit', '1');
-    geocodeUrl.searchParams.set('apiKey', apiKey);
-
-    const geocodeResponse = await fetch(geocodeUrl, {
-        signal: AbortSignal.timeout(15000)
-    });
-    if (!geocodeResponse.ok) {
-        const error = new Error('HERE geocoding request failed');
-        error.code = 'ROUTING_PROVIDER_ERROR';
+    let destination;
+    try {
+        destination = await geocodeShipperAddress(order.recipient.address);
+    } catch (error) {
+        if (error.code === 'LOCATION_NOT_FOUND') {
+            const destinationError = new Error('Recipient address could not be located');
+            destinationError.code = 'DESTINATION_NOT_FOUND';
+            throw destinationError;
+        }
         throw error;
     }
 
-    const geocodeResult = await geocodeResponse.json();
-    const destination = geocodeResult.items?.[0]?.position;
-    if (!destination ||
-        !Number.isFinite(destination.lat) ||
-        !Number.isFinite(destination.lng)) {
-        const error = new Error('Recipient address could not be located');
-        error.code = 'DESTINATION_NOT_FOUND';
-        throw error;
-    }
-
-    const routeUrl = new URL('https://router.hereapi.com/v8/routes');
-    routeUrl.searchParams.set('transportMode', 'car');
-    routeUrl.searchParams.set('origin', `${latitude},${longitude}`);
-    routeUrl.searchParams.set('destination', `${destination.lat},${destination.lng}`);
-    routeUrl.searchParams.set('routingMode', 'fast');
-    routeUrl.searchParams.set('departureTime', 'now');
-    routeUrl.searchParams.set('alternatives', '2');
-    routeUrl.searchParams.set('return', 'polyline,summary');
-    routeUrl.searchParams.set('apikey', apiKey);
-
-    const routeResponse = await fetch(routeUrl, {
-        signal: AbortSignal.timeout(15000)
-    });
-    if (!routeResponse.ok) {
-        const error = new Error('HERE routing request failed');
-        error.code = 'ROUTING_PROVIDER_ERROR';
-        throw error;
-    }
-
-    const routeResult = await routeResponse.json();
-    const options = buildRouteOptions(routeResult.routes || [], now);
+    const { routes } = await getShipperDirections(
+        latitude,
+        longitude,
+        destination.lat,
+        destination.long
+    );
+    const options = buildRouteOptions(routes, now);
     if (options.length === 0) {
         const error = new Error('No route options were returned');
         error.code = 'ROUTE_NOT_FOUND';

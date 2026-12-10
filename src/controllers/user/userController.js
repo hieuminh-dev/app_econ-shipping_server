@@ -1,6 +1,8 @@
 import { db } from '../../config/firebase.js';
+import userModel from '../../models/auth/userModel.js';
 import { getOrdersForCustomer } from '../../utils/customerOrderAccess.js';
 import { getOrderStatusCategory } from '../../utils/orderStatus.js';
+import { validateUserProfile } from '../../utils/userProfileValidation.js';
 
 // Lấy thông tin người dùng và thống kê đơn hàng
 const getUserInfo = async (req, res) => {
@@ -78,4 +80,35 @@ const getUserInfo = async (req, res) => {
     }
 };
 
-export { getUserInfo };
+const getUserProfile = async (req, res) => {
+    try {
+        const profile = await userModel.getUserProfile(req.user.email);
+        if (!profile) {
+            return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+        }
+        return res.status(200).json({ profile });
+    } catch (error) {
+        console.error('Error getting user profile:', error);
+        return res.status(500).json({ error: 'Không thể tải thông tin tài khoản' });
+    }
+};
+
+const updateUserProfile = async (req, res) => {
+    const validation = validateUserProfile(req.body);
+    if (validation.error) {
+        return res.status(400).json({ error: validation.error });
+    }
+
+    try {
+        const profile = await userModel.updateUserProfile(req.user.email, validation.value);
+        if (!profile) {
+            return res.status(404).json({ error: 'Không tìm thấy tài khoản' });
+        }
+        return res.status(200).json({ profile });
+    } catch (error) {
+        console.error('Error updating user profile:', error);
+        return res.status(500).json({ error: 'Không thể cập nhật thông tin tài khoản' });
+    }
+};
+
+export { getUserInfo, getUserProfile, updateUserProfile };

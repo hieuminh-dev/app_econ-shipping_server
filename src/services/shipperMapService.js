@@ -1,19 +1,29 @@
+const NOMINATIM_URL = 'https://nominatim.openstreetmap.org';
+const OSRM_URL = 'https://router.project-osrm.org';
+const POLYLINE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const NOMINATIM_INTERVAL_MS = 1000;
+const MAX_GEOCODE_CACHE_ENTRIES = 500;
+
+const geocodeCache = new Map();
+let nominatimQueue = Promise.resolve();
+let nextNominatimRequestAt = 0;
+
 const createMapError = (statusCode, code, message) =>
     Object.assign(new Error(message), { statusCode, code });
 
+const parseFiniteNumber = (value) => {
+    if ((typeof value !== 'number' && typeof value !== 'string') ||
+        (typeof value === 'string' && !value.trim())) {
+        return null;
+    }
+
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+};
+
 export const parseMapCoordinates = (latitudeValue, longitudeValue) => {
-    const parseCoordinate = (value) => {
-        if ((typeof value !== 'number' && typeof value !== 'string') ||
-            (typeof value === 'string' && !value.trim())) {
-            return null;
-        }
-
-        const coordinate = Number(value);
-        return Number.isFinite(coordinate) ? coordinate : null;
-    };
-
-    const latitude = parseCoordinate(latitudeValue);
-    const longitude = parseCoordinate(longitudeValue);
+    const latitude = parseFiniteNumber(latitudeValue);
+    const longitude = parseFiniteNumber(longitudeValue);
     if (latitude === null || longitude === null ||
         latitude < -90 || latitude > 90 ||
         longitude < -180 || longitude > 180) {
@@ -23,62 +33,79 @@ export const parseMapCoordinates = (latitudeValue, longitudeValue) => {
     return { latitude, longitude };
 };
 
-export const buildShipperRouteOptions = (routes) =>
-    (Array.isArray(routes) ? routes : [])
-        .map((route, index) => {
-            const sections = Array.isArray(route?.sections) ? route.sections : [];
-            const summary = sections.reduce(
-                (total, section) => ({
-                    distanceMeters: total.distanceMeters + Number(section.summary?.length || 0),
-                    durationSeconds: total.durationSeconds + Number(section.summary?.duration || 0)
-                }),
-                { distanceMeters: 0, durationSeconds: 0 }
-            );
-            const polylines = sections
-                .map((section) => section.polyline)
-                .filter((polyline) => typeof polyline === 'string' && polyline.length > 0);
+const encodeUnsignedValue = (value) => {
+    let remaining = value;
+    let encoded = '';
 
-            if (!summary.distanceMeters || !summary.durationSeconds || polylines.length === 0) {
-                return null;
-            }
-
-            return {
-                id: index + 1,
-                ...summary,
-                polylines
-            };
-        })
-        .filter(Boolean)
-        .sort((left, right) => left.durationSeconds - right.durationSeconds)
-        .map((route, index) => ({
-            ...route,
-            recommended: index === 0
-        }));
-
-const requestHere = async (endpoint, parameters) => {
-    const apiKey = process.env.HERE_API_KEY?.trim();
-    if (!apiKey) {
-        throw createMapError(
-            503,
-            'MAP_PROVIDER_NOT_CONFIGURED',
-            'Dịch vụ bản đồ chưa được cấu hình trên máy chủ'
-        );
+    while (remaining > 0x1f) {
+        encoded += POLYLINE_ALPHABET[(remaining & 0x1f) | 0x20];
+        remaining = Math.floor(remaining / 32);
     }
 
-    const url = new URL(endpoint);
-    Object.entries(parameters).forEach(([key, value]) => {
-        url.searchParams.set(key, String(value));
-    });
-    url.searchParams.set('apiKey', apiKey);
+    return encoded + POLYLINE_ALPHABET[remaining];
+};
 
+const encodeSignedValue = (value) =>
+    encodeUnsignedValue(value < 0 ? (-value * 2) - 1 : value * 2);
+
+export const encodeFlexiblePolyline = (coordinates) => {
+    if (!Array.isArray(coordinates) || coordinates.length < 2) {
+        throw new Error('Tuyến đường trả về không đủ điểm để hiển thị');
+    }
+
+    let encoded = encodeUnsignedValue(1) + encodeUnsignedValue(5);
+    let previousLatitude = 0;
+    let previousLongitude = 0;
+
+    coordinates.forEach((coordinate) => {
+        const longitude = Array.isArray(coordinate) ? parseFiniteNumber(coordinate[0]) : null;
+        const latitude = Array.isArray(coordinate) ? parseFiniteNumber(coordinate[1]) : null;
+        if (latitude === null || longitude === null ||
+            latitude < -90 || latitude > 90 ||
+            longitude < -180 || longitude > 180) {
+            throw new Error('Tọa độ tuyến đường nằm ngoài phạm vi hợp lệ');
+        }
+
+        const scaledLatitude = Math.round(latitude * 100000);
+        const scaledLongitude = Math.round(longitude * 100000);
+        encoded += encodeSignedValue(scaledLatitude - previousLatitude);
+        encoded += encodeSignedValue(scaledLongitude - previousLongitude);
+        previousLatitude = scaledLatitude;
+        previousLongitude = scaledLongitude;
+    });
+
+    return encoded;
+};
+
+const getMapUserAgent = () => {
+    const contactEmail = process.env.NOMINATIM_CONTACT_EMAIL?.trim();
+    return contactEmail
+        ? `SFlashDelivery/1.0 (${contactEmail})`
+        : 'SFlashDelivery/1.0';
+};
+
+const requestJson = async (url) => {
     let response;
     try {
-        response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+        response = await fetch(url, {
+            headers: {
+                Accept: 'application/json',
+                'User-Agent': getMapUserAgent()
+            },
+            signal: AbortSignal.timeout(15000)
+        });
     } catch {
         throw createMapError(502, 'MAP_PROVIDER_UNAVAILABLE', 'Dịch vụ bản đồ hiện không phản hồi');
     }
 
     if (!response.ok) {
+        if (response.status === 429) {
+            throw createMapError(
+                429,
+                'MAP_PROVIDER_RATE_LIMITED',
+                'Dịch vụ bản đồ đang giới hạn yêu cầu. Vui lòng thử lại sau'
+            );
+        }
         throw createMapError(502, 'MAP_PROVIDER_ERROR', 'Không thể truy vấn dịch vụ bản đồ');
     }
 
@@ -89,22 +116,62 @@ const requestHere = async (endpoint, parameters) => {
     }
 };
 
+const requestNominatim = async (path, parameters, cacheKey) => {
+    if (geocodeCache.has(cacheKey)) {
+        return geocodeCache.get(cacheKey);
+    }
+
+    const previousRequest = nominatimQueue;
+    let releaseRequest;
+    nominatimQueue = new Promise((resolve) => {
+        releaseRequest = resolve;
+    });
+
+    await previousRequest;
+    try {
+        const waitMs = Math.max(0, nextNominatimRequestAt - Date.now());
+        if (waitMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, waitMs));
+        }
+        nextNominatimRequestAt = Date.now() + NOMINATIM_INTERVAL_MS;
+
+        const url = new URL(`${NOMINATIM_URL}/${path}`);
+        Object.entries({
+            format: 'jsonv2',
+            addressdetails: 1,
+            'accept-language': 'vi',
+            ...parameters
+        }).forEach(([key, value]) => url.searchParams.set(key, String(value)));
+        const result = await requestJson(url);
+
+        if (geocodeCache.size >= MAX_GEOCODE_CACHE_ENTRIES) {
+            geocodeCache.delete(geocodeCache.keys().next().value);
+        }
+        geocodeCache.set(cacheKey, result);
+        return result;
+    } finally {
+        releaseRequest();
+    }
+};
+
 const normalizeGeocodeResult = (item) => {
-    const latitude = Number(item?.position?.lat);
-    const longitude = Number(item?.position?.lng);
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+    const latitude = parseFiniteNumber(item?.lat);
+    const longitude = parseFiniteNumber(item?.lon);
+    if (latitude === null || longitude === null ||
         latitude < -90 || latitude > 90 ||
         longitude < -180 || longitude > 180) {
         throw createMapError(404, 'LOCATION_NOT_FOUND', 'Không tìm thấy tọa độ phù hợp');
     }
 
+    const address = item.address || {};
     return {
         lat: latitude,
         long: longitude,
-        address: item.address?.label || item.title || '',
-        city: item.address?.city || '',
-        country: item.address?.countryName || '',
-        postalCode: item.address?.postalCode || ''
+        address: item.display_name || '',
+        city: address.city || address.town || address.village ||
+            address.municipality || address.county || '',
+        country: address.country || '',
+        postalCode: address.postcode || ''
     };
 };
 
@@ -113,12 +180,13 @@ export const geocodeShipperAddress = async (address) => {
         throw createMapError(400, 'INVALID_ADDRESS', 'Vui lòng nhập địa chỉ hợp lệ');
     }
 
-    const result = await requestHere('https://geocode.search.hereapi.com/v1/geocode', {
-        q: address.trim(),
-        limit: 1,
-        lang: 'vi-VN'
-    });
-    const item = result.items?.[0];
+    const normalizedAddress = address.trim();
+    const result = await requestNominatim(
+        'search',
+        { q: normalizedAddress, limit: 1 },
+        `search:${normalizedAddress.toLocaleLowerCase('vi')}`
+    );
+    const item = result[0];
     if (!item) {
         throw createMapError(404, 'LOCATION_NOT_FOUND', 'Không tìm thấy địa chỉ phù hợp');
     }
@@ -128,18 +196,53 @@ export const geocodeShipperAddress = async (address) => {
 
 export const reverseGeocodeShipperLocation = async (latitudeValue, longitudeValue) => {
     const { latitude, longitude } = parseMapCoordinates(latitudeValue, longitudeValue);
-    const result = await requestHere('https://revgeocode.search.hereapi.com/v1/revgeocode', {
-        at: `${latitude},${longitude}`,
-        lang: 'vi-VN',
-        limit: 1
-    });
-    const item = result.items?.[0];
-    if (!item) {
+    const result = await requestNominatim(
+        'reverse',
+        { lat: latitude, lon: longitude, zoom: 18 },
+        `reverse:${latitude.toFixed(5)},${longitude.toFixed(5)}`
+    );
+
+    if (!result || result.error) {
         throw createMapError(404, 'LOCATION_NOT_FOUND', 'Không tìm thấy địa chỉ cho vị trí này');
     }
 
-    return normalizeGeocodeResult(item);
+    return normalizeGeocodeResult(result);
 };
+
+export const buildShipperRouteOptions = (routes) =>
+    (Array.isArray(routes) ? routes : [])
+        .map((route, index) => {
+            const distanceMeters = Number(route?.distance);
+            const durationSeconds = Number(route?.duration);
+            const coordinates = route?.geometry?.coordinates;
+            const validCoordinates = Array.isArray(coordinates) && coordinates.length >= 2 &&
+                coordinates.every((coordinate) => {
+                    if (!Array.isArray(coordinate)) return false;
+                    const longitude = parseFiniteNumber(coordinate[0]);
+                    const latitude = parseFiniteNumber(coordinate[1]);
+                    return latitude !== null && longitude !== null &&
+                        latitude >= -90 && latitude <= 90 &&
+                        longitude >= -180 && longitude <= 180;
+                });
+            if (!Number.isFinite(distanceMeters) || distanceMeters <= 0 ||
+                !Number.isFinite(durationSeconds) || durationSeconds <= 0 ||
+                !validCoordinates) {
+                return null;
+            }
+
+            return {
+                id: index + 1,
+                distanceMeters,
+                durationSeconds,
+                polylines: [encodeFlexiblePolyline(coordinates)]
+            };
+        })
+        .filter(Boolean)
+        .sort((left, right) => left.durationSeconds - right.durationSeconds)
+        .map((route, index) => ({
+            ...route,
+            recommended: index === 0
+        }));
 
 export const getShipperDirections = async (
     originLatitude,
@@ -149,16 +252,17 @@ export const getShipperDirections = async (
 ) => {
     const origin = parseMapCoordinates(originLatitude, originLongitude);
     const destination = parseMapCoordinates(destinationLatitude, destinationLongitude);
-    const result = await requestHere('https://router.hereapi.com/v8/routes', {
-        transportMode: 'car',
-        routingMode: 'fast',
-        origin: `${origin.latitude},${origin.longitude}`,
-        destination: `${destination.latitude},${destination.longitude}`,
-        alternatives: 2,
-        return: 'polyline,summary'
-    });
+    const routeUrl = new URL(
+        `${OSRM_URL}/route/v1/driving/${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}`
+    );
+    routeUrl.searchParams.set('alternatives', '2');
+    routeUrl.searchParams.set('overview', 'full');
+    routeUrl.searchParams.set('geometries', 'geojson');
+    routeUrl.searchParams.set('steps', 'false');
+
+    const result = await requestJson(routeUrl);
     const routes = buildShipperRouteOptions(result.routes);
-    if (routes.length === 0) {
+    if (result.code !== 'Ok' || routes.length === 0) {
         throw createMapError(404, 'ROUTE_NOT_FOUND', 'Không tìm thấy tuyến đường phù hợp');
     }
 

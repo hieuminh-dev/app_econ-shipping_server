@@ -85,6 +85,40 @@ const updateUserRole = async (email, newRole) => {
     }
 };
 
+const getUserProfile = async (email) => {
+    const encodedEmail = encodeEmail(email);
+    const snapshot = await db.ref(`users/${encodedEmail}`).once('value');
+    const userData = snapshot.val();
+
+    if (!userData) {
+        return null;
+    }
+
+    const { userName, email: userEmail, phone = '', address = '', role, status } = userData;
+    return { userName, email: userEmail, phone, address, role, status };
+};
+
+const updateUserProfile = async (email, profile) => {
+    const encodedEmail = encodeEmail(email);
+    const userRef = db.ref(`users/${encodedEmail}`);
+    const snapshot = await userRef.once('value');
+    const userData = snapshot.val();
+
+    if (!userData) {
+        return null;
+    }
+
+    await userRef.update(profile);
+    return {
+        userName: profile.userName,
+        email: userData.email,
+        phone: profile.phone,
+        address: profile.address,
+        role: userData.role,
+        status: userData.status
+    };
+};
+
 const getAllUsers = async () => {
     try {
         const usersRef = db.ref('users');
@@ -102,4 +136,11 @@ const getAllUsers = async () => {
     }
 };
 
-export default { createUser, loginUser, updateUserRole, getAllUsers };
+export default {
+    createUser,
+    loginUser,
+    updateUserRole,
+    getUserProfile,
+    updateUserProfile,
+    getAllUsers
+};

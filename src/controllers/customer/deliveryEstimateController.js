@@ -41,11 +41,6 @@ const getOrderDeliveryEstimate = async (req, res) => {
         const estimate = await getDeliveryEstimate({ order });
         return res.status(200).json(estimate);
     } catch (error) {
-        if (error.code === 'ROUTING_NOT_CONFIGURED') {
-            return res.status(503).json({
-                error: 'Dịch vụ ước tính tuyến đường chưa được cấu hình'
-            });
-        }
         if (error.code === 'DESTINATION_NOT_FOUND') {
             return res.status(422).json({
                 error: 'Không xác định được vị trí từ địa chỉ người nhận'
@@ -54,6 +49,11 @@ const getOrderDeliveryEstimate = async (req, res) => {
         if (error.code === 'SHIPPER_LOCATION_MISSING') {
             return res.status(409).json({
                 error: 'Chưa có vị trí shipper để ước tính thời gian giao'
+            });
+        }
+        if (error.code === 'MAP_PROVIDER_RATE_LIMITED') {
+            return res.status(429).json({
+                error: 'Dịch vụ bản đồ đang giới hạn yêu cầu. Vui lòng thử lại sau'
             });
         }
 

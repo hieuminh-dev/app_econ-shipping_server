@@ -10,6 +10,7 @@ import {
     isOrderOwnedByCustomer
 } from '../src/utils/customerOrderAccess.js';
 import { serializeUser } from '../src/utils/userSerialization.js';
+import { validateUserProfile } from '../src/utils/userProfileValidation.js';
 import { isOrderAssignedToShipper } from '../src/utils/shipperOrderAccess.js';
 import { validateCreateOrderInput } from '../src/utils/orderValidation.js';
 import { getOrderPhotoUploadOptions } from '../src/utils/orderPhotoStorage.js';
@@ -18,8 +19,11 @@ import { uploadCloudinaryImage } from '../src/services/cloudinaryImageService.js
 import { v2 as cloudinary } from 'cloudinary';
 import {
     buildShipperRouteOptions,
+    encodeFlexiblePolyline,
+    geocodeShipperAddress,
     getShipperDirections,
-    parseMapCoordinates
+    parseMapCoordinates,
+    reverseGeocodeShipperLocation
 } from '../src/services/shipperMapService.js';
 
 test('customer order access scopes new orders by id and legacy orders by email or username', () => {
@@ -46,6 +50,27 @@ test('user serialization never exposes the stored password', () => {
         serializeUser({ idUser: 1, userName: 'customer', password: 'secret' }),
         { idUser: 1, userName: 'customer' }
     );
+});
+
+test('user profile validation trims allowed fields and rejects invalid values', () => {
+    assert.deepEqual(
+        validateUserProfile({
+            userName: '  Minh Anh ',
+            phone: '  +84901234567 ',
+            address: '  Hà Nội  ',
+            role: 'admin'
+        }),
+        {
+            value: {
+                userName: 'Minh Anh',
+                phone: '+84901234567',
+                address: 'Hà Nội'
+            }
+        }
+    );
+    assert.match(validateUserProfile({ userName: 'A' }).error, /2 đến 60/);
+    assert.match(validateUserProfile({ userName: 'Minh', phone: 'invalid' }).error, /điện thoại/);
+    assert.match(validateUserProfile({ userName: 'Minh', address: 'x'.repeat(251) }).error, /250 ký tự/);
 });
 
 test('shipper assignment accepts numeric IDs stored as numbers or strings', () => {
@@ -183,9 +208,9 @@ test('location freshness rejects stale, future, and invalid timestamps', () => {
 
 test('route options sort by duration and mark the quickest route as recommended', () => {
     const routes = [
-        { sections: [{ summary: { length: 4200, duration: 900 }, polyline: 'slow-route' }] },
-        { sections: [{ summary: { length: 5000, duration: 600 }, polyline: 'fast-route' }] },
-        { sections: [{ summary: { length: 3000, duration: 300 } }] }
+        { distanceMeters: 4200, durationSeconds: 900, polylines: ['slow-route'] },
+        { distanceMeters: 5000, durationSeconds: 600, polylines: ['fast-route'] },
+        { distanceMeters: 3000, durationSeconds: 300, polylines: [] }
     ];
 
     assert.deepEqual(
@@ -204,29 +229,34 @@ test('route options sort by duration and mark the quickest route as recommended'
 
 test('customer delivery estimates request and return real route polylines', async () => {
     const originalFetch = global.fetch;
-    const originalApiKey = process.env.HERE_API_KEY;
     const requestedUrls = [];
 
-    process.env.HERE_API_KEY = 'test-here-key';
     global.fetch = async (input) => {
         const url = new URL(input);
         requestedUrls.push(url);
 
-        if (url.hostname === 'geocode.search.hereapi.com') {
+        if (url.hostname === 'nominatim.openstreetmap.org') {
             return {
                 ok: true,
-                json: async () => ({ items: [{ position: { lat: 10.2, lng: 106.3 } }] })
+                json: async () => [{
+                    lat: '10.2',
+                    lon: '106.3',
+                    display_name: 'Receiver address',
+                    address: { city: 'Ho Chi Minh City', country: 'Vietnam' }
+                }]
             };
         }
 
         return {
             ok: true,
             json: async () => ({
+                code: 'Ok',
                 routes: [{
-                    sections: [{
-                        summary: { length: 2400, duration: 420 },
-                        polyline: 'customer-route'
-                    }]
+                    distance: 2400,
+                    duration: 420,
+                    geometry: {
+                        coordinates: [[106.2, 10.1], [106.3, 10.2]]
+                    }
                 }]
             })
         };
@@ -245,14 +275,15 @@ test('customer delivery estimates request and return real route polylines', asyn
             now: Date.parse('2026-06-01T12:00:00.000Z')
         });
 
-        const routeRequest = requestedUrls.find((url) => url.hostname === 'router.hereapi.com');
-        assert.equal(routeRequest.searchParams.get('return'), 'polyline,summary');
-        assert.deepEqual(estimate.routes[0].polylines, ['customer-route']);
+        const routeRequest = requestedUrls.find((url) => url.hostname === 'router.project-osrm.org');
+        assert.equal(routeRequest.searchParams.get('geometries'), 'geojson');
+        assert.deepEqual(
+            estimate.routes[0].polylines,
+            [encodeFlexiblePolyline([[106.2, 10.1], [106.3, 10.2]])]
+        );
         assert.equal(estimate.routes[0].recommended, true);
     } finally {
         global.fetch = originalFetch;
-        if (originalApiKey === undefined) delete process.env.HERE_API_KEY;
-        else process.env.HERE_API_KEY = originalApiKey;
     }
 });
 
@@ -266,22 +297,19 @@ test('shipper map coordinates reject invalid ranges and accept zero', () => {
 test('shipper map routes retain real polylines and recommend the quickest valid route', () => {
     const routes = buildShipperRouteOptions([
         {
-            sections: [{
-                summary: { length: 4200, duration: 900 },
-                polyline: 'slow-route'
-            }]
+            distance: 4200,
+            duration: 900,
+            geometry: { coordinates: [[106.2, 10.1], [106.3, 10.2]] }
         },
         {
-            sections: [{
-                summary: { length: 5000, duration: 600 },
-                polyline: 'fast-route'
-            }]
+            distance: 5000,
+            duration: 600,
+            geometry: { coordinates: [[106.4, 10.3], [106.5, 10.4]] }
         },
         {
-            sections: [{
-                summary: { length: 0, duration: 0 },
-                polyline: 'invalid-route'
-            }]
+            distance: 0,
+            duration: 0,
+            geometry: { coordinates: [[106.6, 10.5], [106.7, 10.6]] }
         }
     ]);
 
@@ -293,28 +321,84 @@ test('shipper map routes retain real polylines and recommend the quickest valid 
             recommended
         })),
         [
-            { distanceMeters: 5000, durationSeconds: 600, polylines: ['fast-route'], recommended: true },
-            { distanceMeters: 4200, durationSeconds: 900, polylines: ['slow-route'], recommended: false }
+            {
+                distanceMeters: 5000,
+                durationSeconds: 600,
+                polylines: [encodeFlexiblePolyline([[106.4, 10.3], [106.5, 10.4]])],
+                recommended: true
+            },
+            {
+                distanceMeters: 4200,
+                durationSeconds: 900,
+                polylines: [encodeFlexiblePolyline([[106.2, 10.1], [106.3, 10.2]])],
+                recommended: false
+            }
         ]
     );
 });
 
-test('shipper directions request HERE routes and never fabricate a route on provider failure', async () => {
+test('shipper geocoding uses OpenStreetMap and returns Vietnamese address fields', async () => {
     const originalFetch = global.fetch;
-    const originalApiKey = process.env.HERE_API_KEY;
+    const requestedUrls = [];
+    global.fetch = async (input, options) => {
+        const url = new URL(input);
+        requestedUrls.push({ url, options });
+        return {
+            ok: true,
+            status: 200,
+            json: async () => url.pathname.endsWith('/search')
+                ? [{
+                    lat: '10.1',
+                    lon: '106.2',
+                    display_name: 'Test address, Ho Chi Minh City, Vietnam',
+                    address: { city: 'Ho Chi Minh City', country: 'Vietnam', postcode: '700000' }
+                }]
+                : {
+                    lat: '10.1',
+                    lon: '106.2',
+                    display_name: 'Current location, Ho Chi Minh City, Vietnam',
+                    address: { city: 'Ho Chi Minh City', country: 'Vietnam', postcode: '700000' }
+                }
+        };
+    };
+
+    try {
+        const address = await geocodeShipperAddress('Unique test address for geocoding');
+        const currentLocation = await reverseGeocodeShipperLocation('10.1', '106.2');
+
+        assert.equal(address.lat, 10.1);
+        assert.equal(address.long, 106.2);
+        assert.equal(address.city, 'Ho Chi Minh City');
+        assert.equal(address.postalCode, '700000');
+        assert.match(currentLocation.address, /Current location/);
+        assert.deepEqual(
+            requestedUrls.map(({ url }) => url.pathname),
+            ['/search', '/reverse']
+        );
+        assert.equal(requestedUrls[0].url.searchParams.get('format'), 'jsonv2');
+        assert.equal(requestedUrls[0].url.searchParams.get('accept-language'), 'vi');
+        assert.match(requestedUrls[0].options.headers['User-Agent'], /^SFlashDelivery\/1\.0/);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});
+
+test('shipper directions request OSRM routes and never fabricate a route on provider failure', async () => {
+    const originalFetch = global.fetch;
     const requestedUrl = {};
 
-    process.env.HERE_API_KEY = 'test-here-key';
     global.fetch = async (input) => {
         requestedUrl.value = new URL(input);
         return {
             ok: true,
             json: async () => ({
+                code: 'Ok',
                 routes: [{
-                    sections: [{
-                        summary: { length: 2400, duration: 420 },
-                        polyline: 'encoded-here-route'
-                    }]
+                    distance: 2400,
+                    duration: 420,
+                    geometry: {
+                        coordinates: [[106.2, 10.1], [106.3, 10.2]]
+                    }
                 }]
             })
         };
@@ -322,15 +406,18 @@ test('shipper directions request HERE routes and never fabricate a route on prov
 
     try {
         const result = await getShipperDirections('10.1', '106.2', '10.2', '106.3');
-        assert.equal(requestedUrl.value.hostname, 'router.hereapi.com');
-        assert.equal(requestedUrl.value.searchParams.get('origin'), '10.1,106.2');
-        assert.equal(requestedUrl.value.searchParams.get('destination'), '10.2,106.3');
-        assert.equal(result.routes[0].polylines[0], 'encoded-here-route');
+        assert.equal(requestedUrl.value.hostname, 'router.project-osrm.org');
+        assert.equal(
+            requestedUrl.value.pathname,
+            '/route/v1/driving/106.2,10.1;106.3,10.2'
+        );
+        assert.equal(requestedUrl.value.searchParams.get('geometries'), 'geojson');
+        assert.match(result.routes[0].polylines[0], /^BF/);
         assert.equal(result.routes[0].recommended, true);
 
         global.fetch = async () => ({
             ok: true,
-            json: async () => ({ routes: [] })
+            json: async () => ({ code: 'NoRoute', routes: [] })
         });
         await assert.rejects(
             getShipperDirections('10.1', '106.2', '10.2', '106.3'),
@@ -338,7 +425,5 @@ test('shipper directions request HERE routes and never fabricate a route on prov
         );
     } finally {
         global.fetch = originalFetch;
-        if (originalApiKey === undefined) delete process.env.HERE_API_KEY;
-        else process.env.HERE_API_KEY = originalApiKey;
     }
 });
