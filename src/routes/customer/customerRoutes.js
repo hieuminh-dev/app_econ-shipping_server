@@ -7,6 +7,7 @@ import {
 } from '../../controllers/customer/customerController.js';
 import { askOrderAssistant } from '../../controllers/customer/customerAssistantController.js';
 import { getOrderDeliveryEstimate } from '../../controllers/customer/deliveryEstimateController.js';
+import { registerPushToken, deletePushToken } from '../../controllers/user/pushTokenController.js';
 import { checkCustomer } from '../../middleware/customerMiddleware.js';
 
 const router = express.Router();
@@ -14,6 +15,8 @@ const router = express.Router();
 // Lấy danh sách đơn hàng của khách hàng
 router.get('/orders', checkCustomer, getCustomerOrders);
 router.post('/assistant', checkCustomer, askOrderAssistant);
+router.put('/push-token', checkCustomer, registerPushToken);
+router.delete('/push-token', checkCustomer, deletePushToken);
 
 // Lấy chi tiết đơn hàng của khách hàng
 router.get('/orders/:orderId', checkCustomer, getCustomerOrderDetails);

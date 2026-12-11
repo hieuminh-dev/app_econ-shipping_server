@@ -1,6 +1,13 @@
 import { db } from '../../config/firebase.js';
 import { isOrderAssignedToShipper } from '../../utils/shipperOrderAccess.js';
 import { getOrderStatusCategory } from '../../utils/orderStatus.js';
+import { parseImageDataUrl } from '../../utils/imageDataUrl.js';
+import { getDeliveryProofUploadOptions } from '../../utils/orderPhotoStorage.js';
+import { uploadCloudinaryImage } from '../../services/cloudinaryImageService.js';
+import {
+    notifyCustomerOfOrderStatus,
+    notifyAdminsOfOrderStatus
+} from '../../services/orderNotificationService.js';
 
 const isValidCoordinate = (value, min, max) => {
     if (value === null || value === undefined || value === '') {
@@ -199,12 +206,13 @@ const getAssignedOrders = async (req, res) => {
 const updateOrderStatus = async (req, res) => {
     try {
         const { orderId } = req.params;
-        const { status } = req.body;
-        if (!status) {
+        const { status, deliveryProofPhoto } = req.body || {};
+        if (typeof status !== 'string' || !['Đang giao', 'Đã giao'].includes(status.trim())) {
             return res.status(400).json({
-                error: 'Status is required'
+                error: 'Trạng thái đơn hàng không hợp lệ'
             });
         }
+        const nextStatus = status.trim();
 
         const orderRef = db.ref(`orders/${orderId}`);
         const snapshot = await orderRef.once('value');
@@ -236,9 +244,75 @@ const updateOrderStatus = async (req, res) => {
             });
         }
 
-        await orderRef.update({ status: status });
-        res.status(200).json({
-            message: 'Order status updated successfully'
+        const currentCategory = getOrderStatusCategory(orderData.status);
+        if (nextStatus === 'Đang giao' && !['pending', 'shipping'].includes(currentCategory)) {
+            return res.status(409).json({
+                error: 'Đơn hàng không thể chuyển sang trạng thái đang giao'
+            });
+        }
+        if (nextStatus === 'Đã giao' && currentCategory !== 'shipping') {
+            return res.status(409).json({
+                error: 'Chỉ có thể hoàn tất đơn hàng đang giao'
+            });
+        }
+
+        const updatedAt = Date.now();
+        const orderUpdate = {
+            status: nextStatus,
+            statusUpdatedAt: updatedAt
+        };
+        if (nextStatus === 'Đang giao' && !orderData.shippingStartedAt) {
+            orderUpdate.shippingStartedAt = updatedAt;
+        }
+
+        if (nextStatus === 'Đã giao') {
+            let parsedPhoto;
+            try {
+                parsedPhoto = parseImageDataUrl(deliveryProofPhoto, 5 * 1024 * 1024);
+            } catch (error) {
+                return res.status(400).json({
+                    error: error.message || 'Vui lòng đính kèm ảnh xác nhận giao hàng'
+                });
+            }
+
+            try {
+                const photoUrl = await uploadCloudinaryImage({
+                    ...parsedPhoto,
+                    orderId,
+                    photoIndex: 0,
+                    uploadOptions: getDeliveryProofUploadOptions(orderId),
+                    credentials: {
+                        cloud_name: process.env.CLOUDINARY_CLOUD_NAME?.trim(),
+                        api_key: process.env.CLOUDINARY_API_KEY?.trim(),
+                        api_secret: process.env.CLOUDINARY_API_SECRET?.trim()
+                    }
+                });
+                orderUpdate.deliveredAt = updatedAt;
+                orderUpdate.deliveryProof = {
+                    type: 'photo',
+                    photoUrl,
+                    capturedAt: new Date(updatedAt).toISOString(),
+                    shipperId: userData.idUser
+                };
+            } catch (error) {
+                console.error('Delivery proof upload failed:', {
+                    orderId,
+                    code: error.code || 'DELIVERY_PROOF_UPLOAD_FAILED',
+                    httpStatus: error.http_code || null,
+                    errorName: error instanceof Error ? error.name : 'UnknownError'
+                });
+                return res.status(error.code === 'CLOUDINARY_NOT_CONFIGURED' ? 503 : 502).json({
+                    error: 'Không thể lưu ảnh xác nhận giao hàng. Đơn hàng chưa được hoàn tất.'
+                });
+            }
+        }
+
+        await orderRef.update(orderUpdate);
+        void notifyCustomerOfOrderStatus(orderData, nextStatus);
+        void notifyAdminsOfOrderStatus(orderId, nextStatus);
+        return res.status(200).json({
+            message: 'Order status updated successfully',
+            order: { ...orderData, ...orderUpdate }
         });
     } catch (error) {
         console.error('Error updating order status:', error);

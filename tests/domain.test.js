@@ -15,6 +15,7 @@ import { isOrderAssignedToShipper } from '../src/utils/shipperOrderAccess.js';
 import { validateCreateOrderInput } from '../src/utils/orderValidation.js';
 import { getOrderPhotoUploadOptions } from '../src/utils/orderPhotoStorage.js';
 import { getOrderStatusCategory } from '../src/utils/orderStatus.js';
+import { getOrderSlaInsights } from '../src/services/orderSlaService.js';
 import { uploadCloudinaryImage } from '../src/services/cloudinaryImageService.js';
 import { v2 as cloudinary } from 'cloudinary';
 import {
@@ -25,6 +26,68 @@ import {
     parseMapCoordinates,
     reverseGeocodeShipperLocation
 } from '../src/services/shipperMapService.js';
+import {
+    generateOrderAssistantReply,
+    isGeminiConfigured
+} from '../src/services/orderAssistantService.js';
+
+test('Gemini assistant accepts only a non-empty, non-placeholder API key', async () => {
+    const previousApiKey = process.env.GEMINI_API_KEY;
+    try {
+        delete process.env.GEMINI_API_KEY;
+        assert.equal(isGeminiConfigured(), false);
+        await assert.rejects(
+            generateOrderAssistantReply({ message: 'Hello', history: [], orders: [] }),
+            { code: 'AI_NOT_CONFIGURED' }
+        );
+
+        process.env.GEMINI_API_KEY = ' your_gemini_api_key ';
+        assert.equal(isGeminiConfigured(), false);
+
+        process.env.GEMINI_API_KEY = '  test-api-key  ';
+        assert.equal(isGeminiConfigured(), true);
+    } finally {
+        if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = previousApiKey;
+    }
+});
+
+test('Gemini provider diagnostics include status without logging the API key', async () => {
+    const previousApiKey = process.env.GEMINI_API_KEY;
+    const previousFetch = global.fetch;
+    const previousConsoleError = console.error;
+    const loggedArguments = [];
+    try {
+        process.env.GEMINI_API_KEY = 'test-secret-that-must-not-be-logged';
+        global.fetch = async () => ({
+            ok: false,
+            status: 403,
+            json: async () => ({
+                error: {
+                    status: 'PERMISSION_DENIED',
+                    details: [{ reason: 'API_KEY_INVALID' }]
+                }
+            })
+        });
+        console.error = (...args) => loggedArguments.push(args);
+
+        await assert.rejects(
+            generateOrderAssistantReply({ message: 'Hello', history: [], orders: [] }),
+            {
+                code: 'AI_PROVIDER_ERROR',
+                providerHttpStatus: 403,
+                providerStatus: 'PERMISSION_DENIED',
+                providerReasons: ['API_KEY_INVALID']
+            }
+        );
+        assert.equal(JSON.stringify(loggedArguments).includes('test-secret-that-must-not-be-logged'), false);
+    } finally {
+        if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = previousApiKey;
+        global.fetch = previousFetch;
+        console.error = previousConsoleError;
+    }
+});
 
 test('customer order access scopes new orders by id and legacy orders by email or username', () => {
     const customer = { idUser: 7, email: 'person@example.com', username: 'person' };
@@ -196,6 +259,62 @@ test('order status categories recognize Vietnamese and legacy API values', () =>
     assert.equal(getOrderStatusCategory('Đã giao'), 'completed');
     assert.equal(getOrderStatusCategory('Đã huỷ'), 'cancelled');
     assert.equal(getOrderStatusCategory('unknown'), 'unknown');
+});
+
+test('SLA insights classify overdue, at-risk, and on-time deliveries against the 48-hour deadline', () => {
+    const now = Date.parse('2026-03-03T00:00:00.000Z');
+    const insights = getOrderSlaInsights([
+        {
+            orderId: 'overdue',
+            status: 'Đang giao',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            recipient: { address: '12 Main St, District 1, Ho Chi Minh City' }
+        },
+        {
+            orderId: 'at-risk',
+            status: 'Đã xác nhận',
+            createdAt: '2026-03-01T12:00:00.000Z'
+        },
+        {
+            orderId: 'delivered-on-time',
+            status: 'Đã giao',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            deliveredAt: '2026-03-02T00:00:00.000Z'
+        },
+        {
+            orderId: 'delivered-late',
+            status: 'Đã giao',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            deliveredAt: '2026-03-04T00:00:00.000Z'
+        }
+    ], { now });
+
+    assert.equal(insights.slaHours, 48);
+    assert.deepEqual(insights.metrics, {
+        totalOrders: 4,
+        eligibleOrders: 4,
+        deliveredOrders: 2,
+        deliverySuccessRatePercent: 50,
+        measurableDeliveredOrders: 2,
+        deliveredOnTime: 1,
+        deliveredLate: 1,
+        onTimeRatePercent: 50,
+        overdueOpenOrders: 1,
+        atRiskOpenOrders: 1
+    });
+    assert.equal(insights.atRiskOrders[0].orderId, 'overdue');
+    assert.equal(insights.atRiskOrders[0].riskReason, 'Đã vượt quá hạn SLA 48 giờ');
+    assert.equal(insights.atRiskOrders[1].orderId, 'at-risk');
+    assert.match(insights.atRiskOrders[1].riskReason, /12 giờ/);
+    assert.equal(insights.atRiskOrders[0].deliveryArea, 'District 1, Ho Chi Minh City');
+
+    const privateAddress = getOrderSlaInsights([{
+        orderId: 'private-area',
+        status: 'Đang giao',
+        createdAt: '2026-03-01T00:00:00.000Z',
+        recipient: { address: '12 Main St, District 1' }
+    }], { now }).analyzedOrders[0].deliveryArea;
+    assert.equal(privateAddress, 'District 1');
 });
 
 test('location freshness rejects stale, future, and invalid timestamps', () => {

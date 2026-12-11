@@ -1,9 +1,13 @@
 import express from 'express';
 import { getAssignedOrders, updateOrderStatus, getOrderDetails, updateShipperLocation, updateShipperLocationPeriodic } from '../../controllers/shipper/shipperController.js';
 import { geocodeAddress, reverseGeocodeLocation, getDirections } from '../../controllers/shipper/shipperMapController.js';
+import { registerPushToken, deletePushToken } from '../../controllers/user/pushTokenController.js';
 import { checkShipper } from '../../middleware/shipperMiddleware.js';
 
 const router = express.Router();
+
+router.put('/push-token', checkShipper, registerPushToken);
+router.delete('/push-token', checkShipper, deletePushToken);
 
 // Lấy danh sách đơn hàng được phân công
 router.get('/orders', checkShipper, getAssignedOrders);

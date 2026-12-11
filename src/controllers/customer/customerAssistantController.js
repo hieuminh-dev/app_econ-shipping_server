@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { db } from '../../config/firebase.js';
 import { getOrdersForCustomer } from '../../utils/customerOrderAccess.js';
 import { generateOrderAssistantReply } from '../../services/orderAssistantService.js';
@@ -51,9 +52,18 @@ const askOrderAssistant = async (req, res) => {
             });
         }
 
-        console.error('Order assistant request failed:', error.code || error.message);
+        const requestId = randomUUID();
+        console.error('Order assistant request failed:', {
+            requestId,
+            code: error.code || 'AI_REQUEST_FAILED',
+            errorName: error instanceof Error ? error.name : 'UnknownError',
+            providerHttpStatus: error.providerHttpStatus,
+            providerStatus: error.providerStatus,
+            providerReasons: error.providerReasons
+        });
         return res.status(502).json({
-            error: 'Trợ lý chưa thể trả lời lúc này. Vui lòng thử lại sau.'
+            error: 'Trợ lý chưa thể trả lời lúc này. Vui lòng thử lại sau.',
+            requestId
         });
     }
 };

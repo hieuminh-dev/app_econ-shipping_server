@@ -13,6 +13,7 @@ export const uploadCloudinaryImage = async ({
     credentials,
     orderId,
     photoIndex,
+    uploadOptions = getOrderPhotoUploadOptions(orderId, photoIndex),
     fetchImpl = fetch
 }) => {
     if (!credentials.cloud_name || !credentials.api_key || !credentials.api_secret) {
@@ -23,7 +24,6 @@ export const uploadCloudinaryImage = async ({
 
     cloudinary.config(credentials);
 
-    const uploadOptions = getOrderPhotoUploadOptions(orderId, photoIndex);
     const signedParameters = {
         folder: uploadOptions.folder,
         public_id: uploadOptions.public_id,

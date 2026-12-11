@@ -2,8 +2,9 @@ import { db } from '../../config/firebase.js';
 import { v2 as cloudinary } from 'cloudinary';
 import { validateCreateOrderInput } from '../../utils/orderValidation.js';
 import { uploadCloudinaryImage } from '../../services/cloudinaryImageService.js';
+import { notifyAdminsOfNewOrder } from '../../services/orderNotificationService.js';
+import { parseImageDataUrl } from '../../utils/imageDataUrl.js';
 
-const MAX_IMAGE_BYTES = 7 * 1024 * 1024;
 const MAX_ORDER_PHOTOS = 4;
 
 const getCloudinaryError = (error) =>
@@ -67,27 +68,6 @@ const getUploadFailureDiagnostics = async (error, credentials, imageSizesBytes) 
     }
 
     return diagnostics;
-};
-
-const parseImageDataUrl = (dataUrl) => {
-    if (typeof dataUrl !== 'string') {
-        throw new Error('Each photo must be a base64-encoded image.');
-    }
-
-    const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/i);
-    if (!match) {
-        throw new Error('Photos must be JPEG, PNG, or WebP data URLs.');
-    }
-
-    const buffer = Buffer.from(match[2], 'base64');
-    if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) {
-        throw new Error('Each photo must be smaller than 7 MB.');
-    }
-
-    return {
-        buffer,
-        mimeType: match[1].toLowerCase()
-    };
 };
 
 const uploadImage = (buffer, mimeType, orderId, photoIndex) =>
@@ -194,6 +174,7 @@ const createOrder = async (req, res) => {
             }
         }
 
+        const createdAt = new Date().toISOString();
         const orderData = {
             orderId,
             customerId: req.user.idUser,
@@ -206,7 +187,8 @@ const createOrder = async (req, res) => {
             sender,
             username,
             status: 'Chờ xác nhận',
-            createdAt: new Date().toISOString(),
+            createdAt,
+            statusUpdatedAt: Date.now(),
             shipperLocation: {
                 latitude: null,
                 longitude: null,
@@ -215,6 +197,7 @@ const createOrder = async (req, res) => {
         };
 
         await orderRef.set(orderData);
+        void notifyAdminsOfNewOrder(orderData);
 
         res.status(201).json({
             message: 'Order created successfully',

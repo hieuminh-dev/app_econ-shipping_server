@@ -9,6 +9,7 @@ import orderRoutes from "./src/routes/order/orderRoutes.js";
 import shipperRoutes from "./src/routes/shipper/shipperRoutes.js";
 import customerRoutes from "./src/routes/customer/customerRoutes.js";
 import userRoutes from "./src/routes/user/userRoutes.js";
+import { isGeminiConfigured } from "./src/services/orderAssistantService.js";
 // Middleware
 app.use(cors());
 app.use(express.json({ limit: "10mb" }));
@@ -32,4 +33,5 @@ app.use("/api/user", userRoutes);
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Server is running on port ${PORT}`);
+  console.log(`Gemini order assistant key: ${isGeminiConfigured() ? 'configured' : 'missing'}`);
 });

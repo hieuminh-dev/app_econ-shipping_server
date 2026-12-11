@@ -1,5 +1,10 @@
 import userModel from '../../models/auth/userModel.js';
 import { db } from '../../config/firebase.js';
+import {
+    notifyCustomerOfOrderStatus,
+    notifyAdminsOfOrderStatus,
+    notifyShipperOfAssignment
+} from '../../services/orderNotificationService.js';
 
 // Lấy danh sách tất cả users
 const getAllUsers = async (req, res) => {
@@ -149,7 +154,9 @@ const approveOrder = async (req, res) => {
             });
         }
 
-        await orderRef.update({ status: status });
+        await orderRef.update({ status, statusUpdatedAt: Date.now() });
+        void notifyCustomerOfOrderStatus(snapshot.val(), status);
+        void notifyAdminsOfOrderStatus(orderId, status);
         res.status(200).json({
             message: 'Order status updated successfully'
         })
@@ -182,7 +189,9 @@ const cancelOrder = async (req, res) => {
             });
         }
 
-        await orderRef.update({ status: 'Đã huỷ' });
+        await orderRef.update({ status: 'Đã huỷ', statusUpdatedAt: Date.now() });
+        void notifyCustomerOfOrderStatus(snapshot.val(), 'Đã huỷ');
+        void notifyAdminsOfOrderStatus(orderId, 'Đã huỷ');
         res.status(200).json({
             message: 'Order cancelled successfully'
         });
@@ -222,14 +231,16 @@ const assignShipper = async (req, res) => {
             });
         }
 
-        await orderRef.update({ 
+        await orderRef.update({
             shipperId: shipperId,
+            shipperAssignedAt: Date.now(),
             shipperLocation: {
                 latitude: null,
                 longitude: null,
                 updatedAt: null
             }
         });
+        void notifyShipperOfAssignment(shipperId, orderId);
         res.status(200).json({
             message: 'Shipper assigned successfully'
         });

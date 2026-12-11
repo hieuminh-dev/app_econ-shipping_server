@@ -4,3 +4,10 @@ export const getOrderPhotoUploadOptions = (orderId, photoIndex) => ({
     overwrite: false,
     resource_type: 'image'
 });
+
+export const getDeliveryProofUploadOptions = (orderId) => ({
+    folder: `ghtk/delivery-proof/${orderId}`,
+    public_id: 'proof-photo',
+    overwrite: false,
+    resource_type: 'image'
+});

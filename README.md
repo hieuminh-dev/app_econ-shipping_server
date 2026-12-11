@@ -156,6 +156,8 @@ Trong cùng trang **Environment**, thêm các biến sau (dùng giá trị thậ
 | `GEMINI_MODEL` | (Tùy chọn) mặc định `gemini-2.5-flash` |
 | `NOMINATIM_CONTACT_EMAIL` | (Tùy chọn) email liên hệ được gửi kèm User-Agent tới Nominatim |
 
+`GEMINI_API_KEY` phải được đặt trong Environment của chính backend service trên Render; `.env.example` chỉ là file mẫu và không được server nạp trực tiếp. Log khởi động chỉ báo `configured` hoặc `missing`, không in API key. Sau khi thay đổi biến, lưu và deploy lại đúng Web Service. Khi Gemini từ chối yêu cầu, log ghi HTTP/provider status và mã lý do nhưng không ghi key hay câu hỏi; API trả về `requestId` để đối chiếu lỗi.
+
 Không cần tự đặt `PORT`; Render cấp cổng và server đã đọc `process.env.PORT`. Chọn **Save, rebuild, and deploy** sau khi cập nhật cấu hình.
 
 ### 6. Kiểm tra API sau deploy
@@ -177,10 +179,16 @@ Route API được đăng ký tại `server.js`:
 - `POST /api/customer/assistant` (JWT customer; Gemini trả lời dựa trên đơn của tài khoản)
 - `GET /api/customer/orders/:orderId/destination` (JWT customer; chỉ geocode địa chỉ thuộc đơn của khách hàng đó)
 - `GET /api/customer/orders/:orderId/estimate` (JWT customer; trả ETA và polyline tuyến, yêu cầu GPS shipper cập nhật trong vòng 15 phút)
+- `GET /api/admin/insights/sla` (JWT admin; dashboard tỷ lệ giao đúng hạn, đơn trễ và đơn có nguy cơ)
+- `GET /api/admin/orders/:orderId/estimate` (JWT admin; tính ETA tuyến đường theo yêu cầu, cần đơn đang giao và vị trí GPS shipper mới)
+- `POST /api/admin/copilot/query` (JWT admin; Gemini chỉ đọc dữ liệu tổng hợp về đơn, khu vực và hiệu suất shipper)
 - `GET /api/shipper/map/geocode?address=...`, `/api/shipper/map/reverse-geocode?lat=...&long=...` and `/api/shipper/map/directions?...` (JWT shipper; dùng OpenStreetMap Nominatim và OSRM)
 
 Sau khi tạo một đơn có ảnh, kiểm tra response có `packagePhotos` là các URL HTTPS Cloudinary; vào **Media Library → ghtk → orders → <orderId>** để xem ảnh. Cấu trúc folder được Cloudinary tạo tự động khi upload thành công, không cần tạo thủ công trước.
 Nếu API tạo đơn trả `CLOUDINARY_NOT_CONFIGURED` hoặc `CLOUDINARY_UPLOAD_FAILED`, kiểm tra ba biến Cloudinary trong Render Environment và xem log của Web Service để biết mã lỗi provider. Không đưa API Secret vào log hoặc ứng dụng di động.
+Shipper chỉ có thể hoàn tất đơn đang giao sau khi đính kèm ảnh JPEG/PNG/WebP tối đa 5 MB; ảnh được lưu vào `ghtk/delivery-proof/<orderId>`. Tính SLA hiện dùng hạn tham chiếu 48 giờ từ lúc tạo đơn và giải thích rủi ro theo thời gian còn lại/đã sử dụng. Đây là hạn SLA để vận hành, không phải ETA theo tuyến đường; ETA theo tuyến hiện chỉ được tính riêng cho đơn có vị trí GPS shipper mới. Tỷ lệ đúng hạn chỉ tính các đơn đã giao có đủ mốc thời gian.
+Admin Copilot dùng cùng `GEMINI_API_KEY`, chỉ nhận số liệu tổng hợp, mã đơn, vùng giao hàng ở cấp quận/tỉnh và nhãn shipper ẩn danh. Copilot không có công cụ thay đổi dữ liệu; mọi thao tác vẫn cần admin kiểm tra và xác nhận trong màn quản lý.
+Thông báo đẩy dùng Expo Push: khách nhận khi trạng thái đơn thay đổi, shipper nhận khi được phân công, và admin nhận khi có đơn mới/trạng thái đổi. Admin web hiển thị thông báo đơn mới ngay trong giao diện. Người dùng phải cấp quyền notification và đăng nhập trên ứng dụng di động; kiểm thử push thực tế nên dùng development/production build có cấu hình EAS project ID.
 
 ### 7. Kết nối ứng dụng di động
 
