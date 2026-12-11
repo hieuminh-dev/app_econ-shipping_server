@@ -2,11 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../../config/firebase.js';
 import { getOrdersForCustomer } from '../../utils/customerOrderAccess.js';
 import { generateOrderAssistantReply } from '../../services/orderAssistantService.js';
+import { DEFAULT_GEMINI_MODEL } from '../../services/geminiApiService.js';
 
 const MAX_MESSAGE_LENGTH = 1000;
 const MAX_HISTORY_ITEMS = 6;
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-
 const askOrderAssistant = async (req, res) => {
     const requestId = randomUUID();
     const body = req.body || {};
@@ -45,7 +44,8 @@ const askOrderAssistant = async (req, res) => {
         const answer = await generateOrderAssistantReply({
             message,
             history,
-            orders: safeOrders
+            orders: safeOrders,
+            requestId
         });
 
         return res.status(200).json({ answer });
@@ -57,10 +57,11 @@ const askOrderAssistant = async (req, res) => {
             phase,
             code: error.code || 'AI_REQUEST_FAILED',
             errorName: error instanceof Error ? error.name : 'UnknownError',
-            model: process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+            model: error.model || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
             providerHttpStatus: error.providerHttpStatus || null,
             providerStatus: error.providerStatus || null,
             providerReasons: error.providerReasons || [],
+            providerMessage: error.providerMessage || null,
             providerResponseParseFailed: Boolean(error.providerResponseParseFailed)
         };
         console.error(

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { db } from '../../config/firebase.js';
 import { generateAdminCopilotReply } from '../../services/adminCopilotService.js';
+import { DEFAULT_GEMINI_MODEL } from '../../services/geminiApiService.js';
 import { DEFAULT_ORDER_SLA_HOURS, getOrderSlaInsights } from '../../services/orderSlaService.js';
 
 const loadOrders = async () => {
@@ -95,7 +96,8 @@ const askAdminCopilot = async (req, res) => {
         const insights = buildCopilotInsights(await loadOrders());
         const answer = await generateAdminCopilotReply({
             question: question.trim(),
-            insights
+            insights,
+            requestId
         });
         return res.status(200).json({ answer, requestId });
     } catch (error) {
@@ -103,7 +105,11 @@ const askAdminCopilot = async (req, res) => {
         console.error('Admin Copilot request failed:', {
             requestId,
             code: error?.code || 'ADMIN_COPILOT_ERROR',
+            model: error?.model || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
             providerHttpStatus: error?.providerHttpStatus || null,
+            providerStatus: error?.providerStatus || null,
+            providerReasons: error?.providerReasons || [],
+            providerMessage: error?.providerMessage || null,
             errorName: error instanceof Error ? error.name : 'UnknownError'
         });
         return res.status(isNotConfigured ? 503 : 502).json({

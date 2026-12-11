@@ -16,6 +16,7 @@ import { validateCreateOrderInput } from '../src/utils/orderValidation.js';
 import { getOrderPhotoUploadOptions } from '../src/utils/orderPhotoStorage.js';
 import { getOrderStatusCategory } from '../src/utils/orderStatus.js';
 import { getOrderSlaInsights } from '../src/services/orderSlaService.js';
+import { DEFAULT_GEMINI_MODEL, generateGeminiContent } from '../src/services/geminiApiService.js';
 import { uploadCloudinaryImage } from '../src/services/cloudinaryImageService.js';
 import { v2 as cloudinary } from 'cloudinary';
 import {
@@ -81,6 +82,53 @@ test('Gemini provider errors retain safe status and reason details without loggi
         if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;
         else process.env.GEMINI_API_KEY = previousApiKey;
         global.fetch = previousFetch;
+    }
+});
+
+test('Gemini retries a missing configured model with the stable model and logs a safe request ID', async () => {
+    const previousConsoleWarn = console.warn;
+    const warnings = [];
+    const requestedUrls = [];
+    const apiKey = 'test-secret-that-must-not-be-logged';
+    try {
+        console.warn = (...args) => warnings.push(args);
+        const response = await generateGeminiContent({
+            apiKey,
+            model: 'gemini-2.5-flash',
+            requestId: 'test-request-id',
+            requestBody: { contents: [] },
+            fetchImpl: async (url) => {
+                requestedUrls.push(url);
+                if (requestedUrls.length === 1) {
+                    return {
+                        ok: false,
+                        status: 404,
+                        json: async () => ({
+                            error: {
+                                status: 'NOT_FOUND',
+                                message: 'models/gemini-2.5-flash is not found for API version v1beta',
+                                details: []
+                            }
+                        })
+                    };
+                }
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ candidates: [{ content: { parts: [{ text: 'Hello' }] } }] })
+                };
+            }
+        });
+
+        assert.equal(response.model, DEFAULT_GEMINI_MODEL);
+        assert.equal(requestedUrls.length, 2);
+        assert.match(requestedUrls[0], /gemini-2\.5-flash:generateContent/);
+        assert.ok(requestedUrls[1].includes(`${DEFAULT_GEMINI_MODEL}:generateContent`));
+        assert.equal(JSON.stringify(warnings).includes('test-request-id'), true);
+        assert.equal(JSON.stringify(warnings).includes(apiKey), false);
+        assert.equal(JSON.stringify(warnings).includes('is not found'), true);
+    } finally {
+        console.warn = previousConsoleWarn;
     }
 });
 
