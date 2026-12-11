@@ -132,6 +132,83 @@ test('Gemini retries a missing configured model with the stable model and logs a
     }
 });
 
+test('Gemini retries transient overload and fails over to another stable model', async () => {
+    const previousConsoleWarn = console.warn;
+    const warnings = [];
+    const requestedModels = [];
+    try {
+        console.warn = (...args) => warnings.push(args);
+        const response = await generateGeminiContent({
+            apiKey: 'test-api-key',
+            model: DEFAULT_GEMINI_MODEL,
+            requestId: 'transient-request-id',
+            requestBody: { contents: [] },
+            fetchImpl: async (url) => {
+                const requestedModel = url.match(/models\/([^:]+)/)?.[1];
+                requestedModels.push(requestedModel);
+                if (requestedModels.length <= 2) {
+                    return {
+                        ok: false,
+                        status: 503,
+                        headers: new Headers(),
+                        json: async () => ({
+                            error: {
+                                status: 'UNAVAILABLE',
+                                message: 'Temporary model overload',
+                                details: []
+                            }
+                        })
+                    };
+                }
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ candidates: [{ content: { parts: [{ text: 'Recovered' }] } }] })
+                };
+            }
+        });
+
+        assert.equal(response.model, 'gemini-3.6-flash');
+        assert.deepEqual(requestedModels, [
+            'gemini-3.8-flash',
+            'gemini-3.8-flash',
+            'gemini-3.6-flash'
+        ]);
+        assert.equal(JSON.stringify(warnings).includes('transient-request-id'), true);
+        assert.equal(JSON.stringify(warnings).includes('Temporary model overload'), true);
+    } finally {
+        console.warn = previousConsoleWarn;
+    }
+});
+
+test('Gemini does not retry or fail over for non-transient provider errors', async () => {
+    let requestCount = 0;
+    await assert.rejects(
+        generateGeminiContent({
+            apiKey: 'test-api-key',
+            model: DEFAULT_GEMINI_MODEL,
+            requestBody: { contents: [] },
+            fetchImpl: async () => {
+                requestCount += 1;
+                return {
+                    ok: false,
+                    status: 403,
+                    headers: new Headers(),
+                    json: async () => ({
+                        error: { status: 'PERMISSION_DENIED', message: 'API key is not authorized' }
+                    })
+                };
+            }
+        }),
+        (error) => {
+            assert.equal(error.providerHttpStatus, 403);
+            assert.deepEqual(error.attemptedModels, [DEFAULT_GEMINI_MODEL]);
+            return true;
+        }
+    );
+    assert.equal(requestCount, 1);
+});
+
 test('customer order access scopes new orders by id and legacy orders by email or username', () => {
     const customer = { idUser: 7, email: 'person@example.com', username: 'person' };
     const orders = {

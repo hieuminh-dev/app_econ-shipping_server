@@ -153,10 +153,10 @@ Trong cùng trang **Environment**, thêm các biến sau (dùng giá trị thậ
 | `CLOUDINARY_API_KEY` | API Key trong Cloudinary Console |
 | `CLOUDINARY_API_SECRET` | API Secret trong Cloudinary Console |
 | `GEMINI_API_KEY` | Gemini API key; chỉ lưu trong Environment của Render |
-| `GEMINI_MODEL` | (Tùy chọn) mặc định `gemini-3.8-flash`; tự thử model này nếu model cấu hình bị Gemini trả 404 |
+| `GEMINI_MODEL` | (Tùy chọn) mặc định `gemini-3.8-flash`; tự thử model dự phòng nếu model cấu hình bị Gemini trả 404/quá tải |
 | `NOMINATIM_CONTACT_EMAIL` | (Tùy chọn) email liên hệ được gửi kèm User-Agent tới Nominatim |
 
-`GEMINI_API_KEY` phải được đặt trong Environment của chính backend service trên Render; `.env.example` chỉ là file mẫu và không được server nạp trực tiếp. Log khởi động chỉ báo `configured` hoặc `missing`, không in API key. Sau khi thay đổi biến hoặc code, lưu và deploy lại đúng Web Service. Lỗi trợ lý ghi một dòng bắt đầu bằng `[Gemini][customer-assistant]` vào terminal của backend chạy local hoặc mục **Render → Web Service → Logs**; dòng này có `requestId`, `phase`, mã lỗi, model, HTTP/provider status và mã lý do nhưng không ghi key/câu hỏi. Đối chiếu `requestId` trên app với trường cùng tên trong JSON log. Terminal Expo/Metro chỉ hiển thị frontend, không phải log backend.
+`GEMINI_API_KEY` phải được đặt trong Environment của chính backend service trên Render; `.env.example` chỉ là file mẫu và không được server nạp trực tiếp. Log khởi động chỉ báo `configured` hoặc `missing`, không in API key. Sau khi thay đổi biến hoặc code, lưu và deploy lại đúng Web Service. Lỗi trợ lý ghi một dòng bắt đầu bằng `[Gemini][customer-assistant]` vào terminal của backend chạy local hoặc mục **Render → Web Service → Logs**; dòng này có `requestId`, `phase`, model đã thử, HTTP/provider status và thông điệp provider đã lọc, không ghi key/câu hỏi. Backend retry lỗi mạng/timeout, 429 và 5xx có giới hạn thời gian; nếu model vẫn quá tải, tự chuyển qua model dự phòng. Đối chiếu `requestId` trên app với trường cùng tên trong JSON log. Terminal Expo/Metro chỉ hiển thị frontend, không phải log backend.
 
 Không cần tự đặt `PORT`; Render cấp cổng và server đã đọc `process.env.PORT`. Chọn **Save, rebuild, and deploy** sau khi cập nhật cấu hình.
 
@@ -178,6 +178,7 @@ Route API được đăng ký tại `server.js`:
 - `GET/PUT /api/user/customer/profile` (JWT customer) and `GET/PUT /api/user/shipper/profile` (JWT shipper) for updating display name, phone, and contact address. Email remains read-only.
 - `POST /api/customer/assistant` (JWT customer; Gemini trả lời dựa trên đơn của tài khoản)
 - `GET /api/customer/orders/:orderId/destination` (JWT customer; chỉ geocode địa chỉ thuộc đơn của khách hàng đó)
+- `GET /api/customer/location/geocode?address=...` and `/api/customer/location/reverse-geocode?lat=...&long=...` (JWT customer; tra địa chỉ qua OpenStreetMap Nominatim)
 - `GET /api/customer/orders/:orderId/estimate` (JWT customer; trả ETA và polyline tuyến, yêu cầu GPS shipper cập nhật trong vòng 15 phút)
 - `GET /api/admin/insights/sla` (JWT admin; dashboard tỷ lệ giao đúng hạn, đơn trễ và đơn có nguy cơ)
 - `GET /api/admin/orders/:orderId/estimate` (JWT admin; tính ETA tuyến đường theo yêu cầu, cần đơn đang giao và vị trí GPS shipper mới)

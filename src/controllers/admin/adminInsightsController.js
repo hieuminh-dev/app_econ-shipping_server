@@ -110,6 +110,8 @@ const askAdminCopilot = async (req, res) => {
             providerStatus: error?.providerStatus || null,
             providerReasons: error?.providerReasons || [],
             providerMessage: error?.providerMessage || null,
+            attemptedModels: error?.attemptedModels || [error?.model || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL],
+            retryBudgetExhausted: Boolean(error?.retryBudgetExhausted),
             errorName: error instanceof Error ? error.name : 'UnknownError'
         });
         return res.status(isNotConfigured ? 503 : 502).json({

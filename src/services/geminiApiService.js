@@ -1,4 +1,8 @@
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+const FALLBACK_GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const MAX_TOTAL_REQUEST_MS = 25000;
+const MAX_ATTEMPTS_PER_MODEL = 2;
+const MAX_RETRY_DELAY_MS = 1000;
 
 const getSafeProviderMessage = (message, apiKey) => {
     if (typeof message !== 'string') return undefined;
@@ -10,19 +14,59 @@ const getSafeProviderMessage = (message, apiKey) => {
         .slice(0, 300);
 };
 
-const requestGeminiModel = async ({ apiKey, model, requestBody, fetchImpl }) => {
-    const response = await fetchImpl(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-        {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': apiKey
-            },
-            body: JSON.stringify(requestBody),
-            signal: AbortSignal.timeout(20000)
-        }
-    );
+const getRetryAfterMs = (response) => {
+    const retryAfter = response.headers?.get?.('retry-after');
+    if (!retryAfter) return null;
+
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds)) {
+        return Math.min(MAX_RETRY_DELAY_MS, Math.max(0, seconds * 1000));
+    }
+
+    const retryAt = Date.parse(retryAfter);
+    return Number.isFinite(retryAt)
+        ? Math.min(MAX_RETRY_DELAY_MS, Math.max(0, retryAt - Date.now()))
+        : null;
+};
+
+const isRetryableError = (error) =>
+    error.code === 'AI_TIMEOUT' ||
+    error.code === 'AI_NETWORK_ERROR' ||
+    error.providerHttpStatus === 429 ||
+    (error.providerHttpStatus >= 500 && error.providerHttpStatus <= 599);
+
+const logFailover = (requestId, event, details) => {
+    console.warn(`[Gemini] ${event}`, JSON.stringify({
+        requestId: requestId || null,
+        timestamp: new Date().toISOString(),
+        ...details
+    }));
+};
+
+const requestGeminiModel = async ({ apiKey, model, requestBody, fetchImpl, timeoutMs }) => {
+    let response;
+    try {
+        response = await fetchImpl(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-goog-api-key': apiKey
+                },
+                body: JSON.stringify(requestBody),
+                signal: AbortSignal.timeout(timeoutMs)
+            }
+        );
+    } catch (cause) {
+        const error = new Error('Gemini network request failed');
+        error.name = cause instanceof Error ? cause.name : 'NetworkError';
+        error.code = error.name === 'TimeoutError' || error.name === 'AbortError'
+            ? 'AI_TIMEOUT'
+            : 'AI_NETWORK_ERROR';
+        error.model = model;
+        throw error;
+    }
 
     let responseBody;
     let providerResponseParseFailed = false;
@@ -50,6 +94,7 @@ const requestGeminiModel = async ({ apiKey, model, requestBody, fetchImpl }) => 
         error.providerReasons = providerReasons;
         error.providerMessage = getSafeProviderMessage(providerError?.message, apiKey);
         error.providerResponseParseFailed = providerResponseParseFailed;
+        error.retryAfterMs = getRetryAfterMs(response);
         throw error;
     }
 
@@ -63,36 +108,95 @@ export const generateGeminiContent = async ({
     requestId,
     fetchImpl = fetch
 }) => {
-    const fallbackModels = model === DEFAULT_GEMINI_MODEL ? [] : [DEFAULT_GEMINI_MODEL];
-    const modelsToTry = [model, ...fallbackModels];
+    const startedAt = Date.now();
+    const deadline = startedAt + MAX_TOTAL_REQUEST_MS;
+    const modelsToTry = [...new Set([model, DEFAULT_GEMINI_MODEL, ...FALLBACK_GEMINI_MODELS])];
+    const attemptedModels = [];
+    let lastError;
 
-    for (let index = 0; index < modelsToTry.length; index += 1) {
-        const currentModel = modelsToTry[index];
-        try {
-            return {
-                result: await requestGeminiModel({
-                    apiKey,
-                    model: currentModel,
-                    requestBody,
-                    fetchImpl
-                }),
-                model: currentModel
-            };
-        } catch (error) {
-            const fallbackModel = modelsToTry[index + 1];
-            if (error.code !== 'AI_MODEL_NOT_FOUND' || !fallbackModel) throw error;
+    for (const currentModel of modelsToTry) {
+        if (Date.now() >= deadline) break;
+        let modelError;
+        attemptedModels.push(currentModel);
 
-            console.warn('[Gemini] configured model not found; retrying with stable fallback', JSON.stringify({
-                requestId: requestId || null,
-                timestamp: new Date().toISOString(),
-                requestedModel: currentModel,
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt += 1) {
+            const remainingMs = deadline - Date.now();
+            if (remainingMs <= 0) break;
+
+            try {
+                return {
+                    result: await requestGeminiModel({
+                        apiKey,
+                        model: currentModel,
+                        requestBody,
+                        fetchImpl,
+                        timeoutMs: Math.min(10000, remainingMs)
+                    }),
+                    model: currentModel
+                };
+            } catch (error) {
+                lastError = error;
+                modelError = error;
+
+                if (error.code === 'AI_MODEL_NOT_FOUND' || !isRetryableError(error)) {
+                    break;
+                }
+
+                if (attempt < MAX_ATTEMPTS_PER_MODEL && Date.now() < deadline) {
+                    const retryDelayMs = Math.min(
+                        MAX_RETRY_DELAY_MS,
+                        error.retryAfterMs ?? 350 * attempt,
+                        Math.max(0, deadline - Date.now())
+                    );
+                    logFailover(requestId, 'retrying transient error', {
+                        model: currentModel,
+                        attempt,
+                        nextAttempt: attempt + 1,
+                        code: error.code,
+                        httpStatus: error.providerHttpStatus || null,
+                        providerStatus: error.providerStatus || null,
+                        providerMessage: error.providerMessage || null,
+                        retryDelayMs
+                    });
+                    if (retryDelayMs > 0) {
+                        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+                    }
+                }
+            }
+        }
+
+        if (
+            modelError &&
+            modelError.code !== 'AI_MODEL_NOT_FOUND' &&
+            !isRetryableError(modelError)
+        ) {
+            modelError.attemptedModels = attemptedModels;
+            throw modelError;
+        }
+
+        const fallbackModel = modelsToTry[modelsToTry.indexOf(currentModel) + 1];
+        if (fallbackModel && modelError && Date.now() < deadline) {
+            logFailover(requestId, 'switching model after provider failure', {
+                failedModel: currentModel,
                 fallbackModel,
-                providerHttpStatus: error.providerHttpStatus,
-                providerStatus: error.providerStatus || null,
-                providerMessage: error.providerMessage || null
-            }));
+                code: modelError.code,
+                httpStatus: modelError.providerHttpStatus || null,
+                providerStatus: modelError.providerStatus || null,
+                providerMessage: modelError.providerMessage || null
+            });
         }
     }
 
-    throw new Error('Gemini model selection failed');
+    if (lastError) {
+        lastError.attemptedModels = attemptedModels;
+        lastError.retryBudgetExhausted = Date.now() >= deadline;
+        throw lastError;
+    }
+
+    const error = new Error('Gemini retry time budget exhausted');
+    error.code = 'AI_RETRY_BUDGET_EXHAUSTED';
+    error.model = model;
+    error.attemptedModels = attemptedModels;
+    error.retryBudgetExhausted = true;
+    throw error;
 };

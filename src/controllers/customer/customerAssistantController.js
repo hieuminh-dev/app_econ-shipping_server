@@ -62,7 +62,9 @@ const askOrderAssistant = async (req, res) => {
             providerStatus: error.providerStatus || null,
             providerReasons: error.providerReasons || [],
             providerMessage: error.providerMessage || null,
-            providerResponseParseFailed: Boolean(error.providerResponseParseFailed)
+            providerResponseParseFailed: Boolean(error.providerResponseParseFailed),
+            attemptedModels: error.attemptedModels || [error.model || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL],
+            retryBudgetExhausted: Boolean(error.retryBudgetExhausted)
         };
         console.error(
             isNotConfigured ? '[Gemini][customer-assistant] not configured' : '[Gemini][customer-assistant] request failed',
