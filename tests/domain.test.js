@@ -14,6 +14,7 @@ import { validateUserProfile } from '../src/utils/userProfileValidation.js';
 import { isOrderAssignedToShipper } from '../src/utils/shipperOrderAccess.js';
 import { validateCreateOrderInput } from '../src/utils/orderValidation.js';
 import { getOrderPhotoUploadOptions } from '../src/utils/orderPhotoStorage.js';
+import { parseImageDataUrls } from '../src/utils/imageDataUrl.js';
 import { getOrderStatusCategory } from '../src/utils/orderStatus.js';
 import { getOrderSlaInsights } from '../src/services/orderSlaService.js';
 import {
@@ -295,6 +296,21 @@ test('order photos are stored in an order-specific Cloudinary folder', () => {
             overwrite: false,
             resource_type: 'image'
         }
+    );
+});
+
+test('batch photo parsing does not use array indexes as image size limits', () => {
+    const parsedPhotos = parseImageDataUrls([
+        'data:image/jpeg;base64,AQ==',
+        'data:image/png;base64,Ag=='
+    ]);
+
+    assert.deepEqual(
+        parsedPhotos.map(({ buffer, mimeType }) => ({ bytes: buffer.length, mimeType })),
+        [
+            { bytes: 1, mimeType: 'image/jpeg' },
+            { bytes: 1, mimeType: 'image/png' }
+        ]
     );
 });
 

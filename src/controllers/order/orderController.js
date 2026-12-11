@@ -3,7 +3,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import { validateCreateOrderInput } from '../../utils/orderValidation.js';
 import { uploadCloudinaryImage } from '../../services/cloudinaryImageService.js';
 import { notifyAdminsOfNewOrder } from '../../services/orderNotificationService.js';
-import { parseImageDataUrl } from '../../utils/imageDataUrl.js';
+import { parseImageDataUrls } from '../../utils/imageDataUrl.js';
 
 const MAX_ORDER_PHOTOS = 4;
 
@@ -141,7 +141,7 @@ const createOrder = async (req, res) => {
 
             let imageBuffers;
             try {
-                imageBuffers = photosArray.map(parseImageDataUrl);
+                imageBuffers = parseImageDataUrls(photosArray);
             } catch (error) {
                 return res.status(400).json({ error: error.message });
             }

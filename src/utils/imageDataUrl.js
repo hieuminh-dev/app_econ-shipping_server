@@ -21,3 +21,11 @@ export const parseImageDataUrl = (dataUrl, maxBytes = MAX_IMAGE_BYTES) => {
         mimeType: match[1].toLowerCase()
     };
 };
+
+export const parseImageDataUrls = (dataUrls, maxBytes = MAX_IMAGE_BYTES) => {
+    if (!Array.isArray(dataUrls)) {
+        throw new Error('Photos must be provided as an array.');
+    }
+
+    return dataUrls.map((dataUrl) => parseImageDataUrl(dataUrl, maxBytes));
+};
