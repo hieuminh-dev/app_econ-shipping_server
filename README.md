@@ -180,15 +180,15 @@ Route API được đăng ký tại `server.js`:
 - `GET /api/customer/orders/:orderId/destination` (JWT customer; chỉ geocode địa chỉ thuộc đơn của khách hàng đó)
 - `GET /api/customer/location/geocode?address=...` and `/api/customer/location/reverse-geocode?lat=...&long=...` (JWT customer; tra địa chỉ qua OpenStreetMap Nominatim)
 - `GET /api/customer/orders/:orderId/estimate` (JWT customer; trả ETA và polyline tuyến, yêu cầu GPS shipper cập nhật trong vòng 15 phút)
-- `GET /api/admin/insights/sla` (JWT admin; dashboard tỷ lệ giao đúng hạn, đơn trễ và đơn có nguy cơ)
+- `GET /api/admin/insights/sla` (JWT admin; SLA, mức sử dụng SLA, trạng thái GPS đủ điều kiện ETA, điểm nóng và khu vực có nhiều đơn mở)
 - `GET /api/admin/orders/:orderId/estimate` (JWT admin; tính ETA tuyến đường theo yêu cầu, cần đơn đang giao và vị trí GPS shipper mới)
-- `POST /api/admin/copilot/query` (JWT admin; Gemini chỉ đọc dữ liệu tổng hợp về đơn, khu vực và hiệu suất shipper)
+- `POST /api/admin/copilot/query` (JWT admin; truy vấn số liệu đơn trễ, khu vực và shipper có dẫn chứng; Gemini chỉ tóm tắt câu hỏi tổng quát từ số liệu tổng hợp)
 - `GET /api/shipper/map/geocode?address=...`, `/api/shipper/map/reverse-geocode?lat=...&long=...` and `/api/shipper/map/directions?...` (JWT shipper; dùng OpenStreetMap Nominatim và OSRM)
 
 Sau khi tạo một đơn có ảnh, kiểm tra response có `packagePhotos` là các URL HTTPS Cloudinary; vào **Media Library → ghtk → orders → <orderId>** để xem ảnh. Cấu trúc folder được Cloudinary tạo tự động khi upload thành công, không cần tạo thủ công trước.
 Nếu API tạo đơn trả `CLOUDINARY_NOT_CONFIGURED` hoặc `CLOUDINARY_UPLOAD_FAILED`, kiểm tra ba biến Cloudinary trong Render Environment và xem log của Web Service để biết mã lỗi provider. Không đưa API Secret vào log hoặc ứng dụng di động.
-Shipper chỉ có thể hoàn tất đơn đang giao sau khi đính kèm ảnh JPEG/PNG/WebP tối đa 5 MB; ảnh được lưu vào `ghtk/delivery-proof/<orderId>`. Tính SLA hiện dùng hạn tham chiếu 48 giờ từ lúc tạo đơn và giải thích rủi ro theo thời gian còn lại/đã sử dụng. Đây là hạn SLA để vận hành, không phải ETA theo tuyến đường; ETA theo tuyến hiện chỉ được tính riêng cho đơn có vị trí GPS shipper mới. Tỷ lệ đúng hạn chỉ tính các đơn đã giao có đủ mốc thời gian.
-Admin Copilot dùng cùng `GEMINI_API_KEY`, chỉ nhận số liệu tổng hợp, mã đơn, vùng giao hàng ở cấp quận/tỉnh và nhãn shipper ẩn danh. Copilot không có công cụ thay đổi dữ liệu; mọi thao tác vẫn cần admin kiểm tra và xác nhận trong màn quản lý.
+Shipper chỉ có thể hoàn tất đơn đang giao sau khi đính kèm ảnh JPEG/PNG/WebP tối đa 5 MB; ảnh được lưu vào `ghtk/delivery-proof/<orderId>`. Tính SLA dùng hạn tham chiếu 48 giờ từ lúc tạo đơn, kèm phần trăm SLA đã sử dụng và lý do cảnh báo. Đây là quy tắc vận hành minh bạch, không phải xác suất của mô hình ML hay ETA theo tuyến. ETA theo tuyến chỉ khả dụng khi đơn đang giao có tọa độ GPS hợp lệ, cập nhật trong vòng 15 phút và có địa chỉ nhận. Tỷ lệ đúng hạn chỉ tính các đơn đã giao có đủ mốc thời gian.
+Admin Control Tower hiển thị khu vực có nhiều đơn mở và điểm nóng ưu tiên theo số đơn trễ/nguy cơ. Các câu hỏi Copilot về trễ SLA, khu vực và shipper được truy vấn trực tiếp từ số liệu đã tính, trả kèm nguồn/thời điểm; câu hỏi tổng quát mới dùng Gemini để tóm tắt các chỉ số tổng hợp. Gemini không nhận mã đơn, địa chỉ, tên hoặc ID shipper. Copilot chỉ đọc và không có công cụ thay đổi dữ liệu; mọi thao tác cần admin tự kiểm tra và xác nhận trong màn quản lý.
 Thông báo đẩy dùng Expo Push: khách nhận khi trạng thái đơn thay đổi, shipper nhận khi được phân công, và admin nhận khi có đơn mới/trạng thái đổi. Admin web hiển thị thông báo đơn mới ngay trong giao diện. Người dùng phải cấp quyền notification và đăng nhập trên ứng dụng di động; kiểm thử push thực tế nên dùng development/production build có cấu hình EAS project ID.
 
 ### 7. Kết nối ứng dụng di động

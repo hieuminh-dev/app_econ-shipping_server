@@ -16,6 +16,10 @@ import { validateCreateOrderInput } from '../src/utils/orderValidation.js';
 import { getOrderPhotoUploadOptions } from '../src/utils/orderPhotoStorage.js';
 import { getOrderStatusCategory } from '../src/utils/orderStatus.js';
 import { getOrderSlaInsights } from '../src/services/orderSlaService.js';
+import {
+    buildAdminCopilotDataAnswer,
+    buildAdminOperationalInsights
+} from '../src/services/adminOperationalInsightsService.js';
 import { DEFAULT_GEMINI_MODEL, generateGeminiContent } from '../src/services/geminiApiService.js';
 import { uploadCloudinaryImage } from '../src/services/cloudinaryImageService.js';
 import { v2 as cloudinary } from 'cloudinary';
@@ -435,6 +439,95 @@ test('SLA insights classify overdue, at-risk, and on-time deliveries against the
         recipient: { address: '12 Main St, District 1' }
     }], { now }).analyzedOrders[0].deliveryArea;
     assert.equal(privateAddress, 'District 1');
+});
+
+test('admin operational insights expose explainable risk signals and active delivery hotspots', () => {
+    const now = Date.parse('2026-03-03T00:00:00.000Z');
+    const insights = buildAdminOperationalInsights([
+        {
+            orderId: 'overdue-1',
+            status: 'Đang giao',
+            shipperId: 9,
+            createdAt: '2026-03-01T00:00:00.000Z',
+            statusUpdatedAt: '2026-03-02T18:00:00.000Z',
+            recipient: { address: '12 Main St, District 1, Ho Chi Minh City' },
+            shipperLocation: { updatedAt: '2026-03-02T23:00:00.000Z' }
+        },
+        {
+            orderId: 'risk-1',
+            status: 'Đã xác nhận',
+            shipperId: 9,
+            createdAt: '2026-03-01T12:00:00.000Z',
+            recipient: { address: '25 Other St, District 1, Ho Chi Minh City' }
+        },
+        {
+            orderId: 'normal-1',
+            status: 'Đang giao',
+            shipperId: 9,
+            createdAt: '2026-03-02T00:00:00.000Z',
+            recipient: { address: '3 Central Rd, District 3, Ho Chi Minh City' },
+            shipperLocation: {
+                latitude: 10.77,
+                longitude: 106.7,
+                updatedAt: '2026-03-02T23:55:00.000Z'
+            }
+        },
+        {
+            orderId: 'delivered-1',
+            status: 'Đã giao',
+            shipperId: 8,
+            createdAt: '2026-03-01T00:00:00.000Z',
+            deliveredAt: '2026-03-02T00:00:00.000Z',
+            recipient: { address: '5 Central Rd, District 3, Ho Chi Minh City' }
+        },
+        {
+            orderId: 'cancelled-1',
+            status: 'Đã hủy',
+            createdAt: '2026-03-01T00:00:00.000Z',
+            recipient: { address: '8 Other St, District 1, Ho Chi Minh City' }
+        }
+    ], { now });
+
+    assert.equal(insights.atRiskOrders[0].orderId, 'overdue-1');
+    assert.equal(insights.atRiskOrders[0].elapsedSlaPercent, 100);
+    assert.equal(insights.atRiskOrders[0].canEstimateRoute, false);
+    assert.match(insights.atRiskOrders[0].riskFactors[1], /GPS shipper/);
+    assert.deepEqual(insights.hotspots[0], {
+        area: 'District 1, Ho Chi Minh City',
+        openOrders: 2,
+        overdueOrders: 1,
+        atRiskOrders: 1,
+        riskRatePercent: 100
+    });
+    assert.equal(insights.hotspots.some((hotspot) => hotspot.area.includes('District 3')), true);
+    assert.equal(insights.busiestAreas[0].area, 'District 1, Ho Chi Minh City');
+    assert.equal(getOrderSlaInsights([{
+        orderId: 'eta-ready',
+        status: 'Đang giao',
+        createdAt: '2026-03-02T00:00:00.000Z',
+        recipient: { address: '3 Central Rd, District 3, Ho Chi Minh City' },
+        shipperLocation: {
+            latitude: 10.77,
+            longitude: 106.7,
+            updatedAt: '2026-03-02T23:55:00.000Z'
+        }
+    }], { now }).analyzedOrders[0].canEstimateRoute, true);
+    assert.equal(insights.shipperPerformance.find((shipper) => shipper.shipperId === '8').deliveredOnTimeRatePercent, 100);
+
+    const areaAnswer = buildAdminCopilotDataAnswer('Khu vực nào có nhiều đơn cần xử lý nhất?', insights);
+    assert.equal(areaAnswer.intent, 'hotspots');
+    assert.match(areaAnswer.answer, /District 1/);
+    assert.equal(areaAnswer.evidence[0].value, '2 đơn mở · 1 trễ · 1 nguy cơ');
+
+    const riskAnswer = buildAdminCopilotDataAnswer('Đơn nào có nguy cơ giao trễ cao nhất?', insights);
+    assert.equal(riskAnswer.intent, 'delivery_risk');
+    assert.match(riskAnswer.answer, /không phải xác suất ML/);
+
+    const shipperAnswer = buildAdminCopilotDataAnswer('Hiệu suất shipper nào tốt nhất?', insights);
+    assert.equal(shipperAnswer.intent, 'shipper_performance');
+    assert.match(shipperAnswer.answer, /Shipper #8 đạt 100% đúng hạn/);
+
+    assert.equal(buildAdminCopilotDataAnswer('Xin chào, bạn làm được gì?', insights), null);
 });
 
 test('location freshness rejects stale, future, and invalid timestamps', () => {
