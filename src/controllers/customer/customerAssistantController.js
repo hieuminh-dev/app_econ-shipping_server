@@ -5,8 +5,10 @@ import { generateOrderAssistantReply } from '../../services/orderAssistantServic
 
 const MAX_MESSAGE_LENGTH = 1000;
 const MAX_HISTORY_ITEMS = 6;
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
 const askOrderAssistant = async (req, res) => {
+    const requestId = randomUUID();
     const body = req.body || {};
     const message = typeof body.message === 'string' ? body.message.trim() : '';
     if (!message || message.length > MAX_MESSAGE_LENGTH) {
@@ -27,6 +29,7 @@ const askOrderAssistant = async (req, res) => {
         });
     }
 
+    let phase = 'loading_customer_orders';
     try {
         const snapshot = await db.ref('orders').once('value');
         const customerOrders = getOrdersForCustomer(snapshot.val(), req.user);
@@ -38,6 +41,7 @@ const askOrderAssistant = async (req, res) => {
             createdAt: order.createdAt
         }));
 
+        phase = 'calling_gemini';
         const answer = await generateOrderAssistantReply({
             message,
             history,
@@ -46,23 +50,28 @@ const askOrderAssistant = async (req, res) => {
 
         return res.status(200).json({ answer });
     } catch (error) {
-        if (error.code === 'AI_NOT_CONFIGURED') {
-            return res.status(503).json({
-                error: 'Trợ lý AI chưa được cấu hình trên máy chủ'
-            });
-        }
-
-        const requestId = randomUUID();
-        console.error('Order assistant request failed:', {
+        const isNotConfigured = error.code === 'AI_NOT_CONFIGURED';
+        const diagnostic = {
             requestId,
+            timestamp: new Date().toISOString(),
+            phase,
             code: error.code || 'AI_REQUEST_FAILED',
             errorName: error instanceof Error ? error.name : 'UnknownError',
-            providerHttpStatus: error.providerHttpStatus,
-            providerStatus: error.providerStatus,
-            providerReasons: error.providerReasons
-        });
-        return res.status(502).json({
-            error: 'Trợ lý chưa thể trả lời lúc này. Vui lòng thử lại sau.',
+            model: process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+            providerHttpStatus: error.providerHttpStatus || null,
+            providerStatus: error.providerStatus || null,
+            providerReasons: error.providerReasons || [],
+            providerResponseParseFailed: Boolean(error.providerResponseParseFailed)
+        };
+        console.error(
+            isNotConfigured ? '[Gemini][customer-assistant] not configured' : '[Gemini][customer-assistant] request failed',
+            JSON.stringify(diagnostic)
+        );
+
+        return res.status(isNotConfigured ? 503 : 502).json({
+            error: isNotConfigured
+                ? 'Trợ lý AI chưa được cấu hình trên máy chủ'
+                : 'Trợ lý chưa thể trả lời lúc này. Vui lòng thử lại sau.',
             requestId
         });
     }

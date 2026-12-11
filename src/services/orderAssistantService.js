@@ -63,14 +63,12 @@ export const generateOrderAssistantReply = async ({ message, history, orders }) 
 
     if (!response.ok) {
         let providerError;
+        let providerResponseParseFailed = false;
         try {
             const responseBody = await response.json();
             providerError = responseBody?.error;
-        } catch (parseError) {
-            console.error('Gemini error response could not be parsed:', {
-                httpStatus: response.status,
-                errorName: parseError instanceof Error ? parseError.name : 'UnknownError'
-            });
+        } catch {
+            providerResponseParseFailed = true;
         }
 
         const providerReasons = Array.isArray(providerError?.details)
@@ -82,17 +80,12 @@ export const generateOrderAssistantReply = async ({ message, history, orders }) 
         const providerStatus = typeof providerError?.status === 'string'
             ? providerError.status
             : undefined;
-        console.error('Gemini generation request failed:', {
-            httpStatus: response.status,
-            providerStatus,
-            providerReasons
-        });
-
         const error = new Error('Gemini request failed');
         error.code = 'AI_PROVIDER_ERROR';
         error.providerHttpStatus = response.status;
         error.providerStatus = providerStatus;
         error.providerReasons = providerReasons;
+        error.providerResponseParseFailed = providerResponseParseFailed;
         throw error;
     }
 

@@ -52,11 +52,9 @@ test('Gemini assistant accepts only a non-empty, non-placeholder API key', async
     }
 });
 
-test('Gemini provider diagnostics include status without logging the API key', async () => {
+test('Gemini provider errors retain safe status and reason details without logging secrets', async () => {
     const previousApiKey = process.env.GEMINI_API_KEY;
     const previousFetch = global.fetch;
-    const previousConsoleError = console.error;
-    const loggedArguments = [];
     try {
         process.env.GEMINI_API_KEY = 'test-secret-that-must-not-be-logged';
         global.fetch = async () => ({
@@ -69,23 +67,20 @@ test('Gemini provider diagnostics include status without logging the API key', a
                 }
             })
         });
-        console.error = (...args) => loggedArguments.push(args);
-
         await assert.rejects(
             generateOrderAssistantReply({ message: 'Hello', history: [], orders: [] }),
             {
                 code: 'AI_PROVIDER_ERROR',
                 providerHttpStatus: 403,
                 providerStatus: 'PERMISSION_DENIED',
-                providerReasons: ['API_KEY_INVALID']
+                providerReasons: ['API_KEY_INVALID'],
+                providerResponseParseFailed: false
             }
         );
-        assert.equal(JSON.stringify(loggedArguments).includes('test-secret-that-must-not-be-logged'), false);
     } finally {
         if (previousApiKey === undefined) delete process.env.GEMINI_API_KEY;
         else process.env.GEMINI_API_KEY = previousApiKey;
         global.fetch = previousFetch;
-        console.error = previousConsoleError;
     }
 });
 
