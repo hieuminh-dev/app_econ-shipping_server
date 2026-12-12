@@ -222,6 +222,16 @@ const assignShipper = async (req, res) => {
             });
         }
 
+        const users = await userModel.getAllUsers();
+        const shipper = users.find((user) =>
+            user.role === 'shipper' && Number(user.idUser) === Number(shipperId)
+        );
+        if (!shipper) {
+            return res.status(404).json({
+                error: 'Không tìm thấy tài khoản shipper hợp lệ'
+            });
+        }
+
         const orderRef = db.ref(`orders/${orderId}`);
         const snapshot = await orderRef.once('value');
         
@@ -233,6 +243,9 @@ const assignShipper = async (req, res) => {
 
         await orderRef.update({
             shipperId: shipperId,
+            shipperName: shipper.userName || '',
+            shipperPhone: shipper.phone || '',
+            shipperContactResolved: true,
             shipperAssignedAt: Date.now(),
             shipperLocation: {
                 latitude: null,

@@ -45,11 +45,33 @@ const getCustomerOrderDetails = async (req, res) => {
             });
         }
 
+        if (orderData.shipperId && !orderData.shipperContactResolved) {
+            const usersSnapshot = await db.ref('users').once('value');
+            const users = usersSnapshot.val() || {};
+            const shipper = Object.values(users).find((user) =>
+                user?.role === 'shipper' &&
+                Number(user.idUser) === Number(orderData.shipperId)
+            );
+            const shipperContact = {
+                shipperName: shipper?.userName || '',
+                shipperPhone: shipper?.phone || '',
+                shipperContactResolved: true
+            };
+            await orderRef.update(shipperContact);
+            Object.assign(orderData, shipperContact);
+        }
+
         const deliveryOtp = getCustomerDeliveryOtp(orderId, orderData);
 
         res.status(200).json({
             orderId,
             ...orderData,
+            shipper: orderData.shipperId
+                ? {
+                    name: orderData.shipperName || '',
+                    phone: orderData.shipperPhone || ''
+                }
+                : null,
             deliveryOtp
         });
     } catch (error) {
