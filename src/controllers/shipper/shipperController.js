@@ -4,6 +4,23 @@ import { getOrderStatusCategory } from '../../utils/orderStatus.js';
 import { parseImageDataUrl } from '../../utils/imageDataUrl.js';
 import { getDeliveryProofUploadOptions } from '../../utils/orderPhotoStorage.js';
 import { uploadCloudinaryImage } from '../../services/cloudinaryImageService.js';
+import { getOrderSlaInsights } from '../../services/orderSlaService.js';
+import {
+    DELIVERY_PROOF_GEOFENCE_METERS,
+    createDeliveryOtp,
+    matchesDeliveryOtp,
+    recordDeliveryOtpFailure
+} from '../../services/deliveryOtpService.js';
+import {
+    getDistanceMeters,
+    geocodeShipperAddress,
+    getShipperDirections,
+    parseMapCoordinates
+} from '../../services/shipperMapService.js';
+import {
+    orderRouteStops,
+    recommendRouteStops
+} from '../../services/shipperRoutePlanService.js';
 import {
     notifyCustomerOfOrderStatus,
     notifyAdminsOfOrderStatus
@@ -16,6 +33,21 @@ const isValidCoordinate = (value, min, max) => {
 
     const coordinate = Number(value);
     return Number.isFinite(coordinate) && coordinate >= min && coordinate <= max;
+};
+
+const isRouteEligible = (order) => {
+    const category = getOrderStatusCategory(order.status);
+    const status = typeof order.status === 'string'
+        ? order.status.trim().toLocaleLowerCase('vi')
+        : '';
+    return category === 'shipping' ||
+        (category === 'pending' && ['đã xác nhận', 'processing'].includes(status));
+};
+
+const getVietnamDayStart = (timestamp) => {
+    const date = new Date(timestamp + 7 * 60 * 60 * 1000);
+    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) -
+        7 * 60 * 60 * 1000;
 };
 
 // Cập nhật vị trí của shipper cho một đơn hàng
@@ -178,18 +210,16 @@ const getAssignedOrders = async (req, res) => {
                 error: 'User information not found'
             });
         }
-        console.log('User Data:', userData.idUser, typeof userData.idUser);
-        
         const assignedOrders = Object.entries(orders)
-            .filter(([_, orderData]) => {
-                console.log('Order ShipperId:', orderData.shipperId, typeof orderData.shipperId);
-                return Number(orderData.shipperId) === Number(userData.idUser);
-            })
+            .filter(([, orderData]) => Number(orderData.shipperId) === Number(userData.idUser))
             .map(([orderId, orderData]) => ({
                 orderId,
                 ...orderData
             }));
-        console.log('Assigned Orders:', assignedOrders);
+        console.info('Loaded assigned shipper orders', {
+            shipperId: userData.idUser,
+            count: assignedOrders.length
+        });
             
         res.status(200).json({
             orders: assignedOrders
@@ -202,11 +232,158 @@ const getAssignedOrders = async (req, res) => {
     }
 };
 
+const getShipperRoutePlan = async (req, res) => {
+    try {
+        const origin = parseMapCoordinates(req.body?.latitude, req.body?.longitude);
+        const snapshot = await db.ref('orders').once('value');
+        const allOrders = snapshot.val() || {};
+        const assignedEntries = Object.entries(allOrders)
+            .filter(([, order]) => isOrderAssignedToShipper(order, req.user.idUser));
+        const activeEntries = assignedEntries.filter(([, order]) => isRouteEligible(order));
+        const now = Date.now();
+        const slaByOrderId = new Map(
+            getOrderSlaInsights(activeEntries.map(([orderId, order]) => ({ orderId, ...order })), { now })
+                .analyzedOrders
+                .map((insight) => [insight.orderId, insight])
+        );
+
+        const geocodedStops = await Promise.all(activeEntries.map(async ([orderId, order]) => {
+            if (typeof order.recipient?.address !== 'string' || !order.recipient.address.trim()) {
+                return {
+                    orderId,
+                    orderName: order.orderName || 'Đơn hàng',
+                    error: 'Đơn hàng chưa có địa chỉ người nhận'
+                };
+            }
+
+            try {
+                const destination = await geocodeShipperAddress(order.recipient.address);
+                const insight = slaByOrderId.get(String(orderId));
+                return {
+                    orderId,
+                    orderName: order.orderName || 'Đơn hàng',
+                    status: order.status || 'Không rõ',
+                    recipientAddress: order.recipient.address,
+                    location: { latitude: destination.lat, longitude: destination.long },
+                    expectedDeliveryAt: insight?.expectedDeliveryAt || null,
+                    riskLevel: insight?.riskLevel || 'unknown',
+                    riskReason: insight?.riskReason || null
+                };
+            } catch (error) {
+                return {
+                    orderId,
+                    orderName: order.orderName || 'Đơn hàng',
+                    error: error.message || 'Không thể xác định vị trí địa chỉ người nhận'
+                };
+            }
+        }));
+
+        const routableStops = geocodedStops.filter((stop) => stop.location);
+        const suggestedStops = recommendRouteStops(origin, routableStops);
+        const requestedOrderIds = req.body?.orderedOrderIds;
+        if (requestedOrderIds !== undefined && !Array.isArray(requestedOrderIds)) {
+            return res.status(400).json({
+                error: 'Danh sách thứ tự điểm giao không hợp lệ',
+                code: 'INVALID_ROUTE_ORDER'
+            });
+        }
+        const isManualOrder = Array.isArray(requestedOrderIds);
+        const orderedStops = isManualOrder
+            ? orderRouteStops(suggestedStops, requestedOrderIds)
+            : suggestedStops;
+
+        let currentLocation = origin;
+        let cumulativeDurationSeconds = 0;
+        let totalDistanceMeters = 0;
+        const segments = [];
+        const stops = [];
+
+        for (const stop of orderedStops) {
+            const directions = await getShipperDirections(
+                currentLocation.latitude,
+                currentLocation.longitude,
+                stop.location.latitude,
+                stop.location.longitude
+            );
+            const route = directions.routes.find((option) => option.recommended) || directions.routes[0];
+            if (!route) {
+                return res.status(502).json({
+                    error: `Không tìm được tuyến đến đơn #${stop.orderId}`,
+                    code: 'ROUTE_NOT_FOUND'
+                });
+            }
+
+            cumulativeDurationSeconds += route.durationSeconds;
+            totalDistanceMeters += route.distanceMeters;
+            const estimatedArrival = new Date(now + cumulativeDurationSeconds * 1000).toISOString();
+            segments.push({
+                toOrderId: String(stop.orderId),
+                distanceMeters: route.distanceMeters,
+                durationSeconds: route.durationSeconds,
+                polylines: route.polylines
+            });
+            stops.push({
+                orderId: String(stop.orderId),
+                orderName: stop.orderName,
+                status: stop.status,
+                recipientAddress: stop.recipientAddress,
+                location: stop.location,
+                distanceFromPreviousMeters: route.distanceMeters,
+                durationFromPreviousSeconds: route.durationSeconds,
+                estimatedArrival,
+                expectedDeliveryAt: stop.expectedDeliveryAt,
+                riskLevel: stop.riskLevel,
+                riskReason: stop.riskReason,
+                recommendationReason: stop.recommendationReason
+            });
+            currentLocation = stop.location;
+        }
+
+        const todayStart = getVietnamDayStart(now);
+        const completedToday = assignedEntries.filter(([, order]) => {
+            if (getOrderStatusCategory(order.status) !== 'completed') return false;
+            const deliveredAtValue = order.deliveredAt ?? order.statusUpdatedAt;
+            const deliveredAt = typeof deliveredAtValue === 'number'
+                ? deliveredAtValue
+                : Date.parse(String(deliveredAtValue ?? ''));
+            return Number.isFinite(deliveredAt) && deliveredAt >= todayStart && deliveredAt <= now;
+        }).length;
+        const progressTotal = activeEntries.length + completedToday;
+
+        return res.status(200).json({
+            generatedAt: new Date(now).toISOString(),
+            routeMode: isManualOrder ? 'manual' : 'recommended',
+            origin,
+            stops,
+            segments,
+            unroutableStops: geocodedStops
+                .filter((stop) => !stop.location)
+                .map(({ orderId, orderName, error }) => ({ orderId: String(orderId), orderName, error })),
+            totalDistanceMeters,
+            totalDurationSeconds: cumulativeDurationSeconds,
+            progress: {
+                completed: completedToday,
+                total: progressTotal,
+                percent: progressTotal ? Math.round((completedToday / progressTotal) * 100) : 0
+            }
+        });
+    } catch (error) {
+        console.error('Error generating shipper route plan:', {
+            code: error.code || 'SHIPPER_ROUTE_PLAN_FAILED',
+            errorName: error instanceof Error ? error.name : 'UnknownError'
+        });
+        return res.status(error.statusCode || 502).json({
+            error: error.message || 'Không thể lập tuyến giao hàng',
+            code: error.code || 'SHIPPER_ROUTE_PLAN_FAILED'
+        });
+    }
+};
+
 // Cập nhật trạng thái đơn hàng
 const updateOrderStatus = async (req, res) => {
     try {
         const { orderId } = req.params;
-        const { status, deliveryProofPhoto } = req.body || {};
+        const { status, deliveryProofPhoto, deliveryOtp, deliveryProofLocation } = req.body || {};
         if (typeof status !== 'string' || !['Đang giao', 'Đã giao'].includes(status.trim())) {
             return res.status(400).json({
                 error: 'Trạng thái đơn hàng không hợp lệ'
@@ -266,6 +443,84 @@ const updateOrderStatus = async (req, res) => {
         }
 
         if (nextStatus === 'Đã giao') {
+            let expectedOtp;
+            try {
+                expectedOtp = createDeliveryOtp(orderId, orderData.createdAt);
+            } catch (error) {
+                return res.status(503).json({
+                    error: error.message || 'Mã xác nhận giao hàng chưa được cấu hình',
+                    code: error.code || 'DELIVERY_OTP_NOT_CONFIGURED'
+                });
+            }
+
+            const attemptRef = db.ref(`deliveryOtpAttempts/${orderId}`);
+            const attemptSnapshot = await attemptRef.once('value');
+            const currentAttemptState = attemptSnapshot.val() || {};
+            if (Number(currentAttemptState.lockedUntil) > Date.now()) {
+                return res.status(429).json({
+                    error: 'Đã nhập sai OTP nhiều lần. Vui lòng thử lại sau 10 phút.',
+                    code: 'DELIVERY_OTP_LOCKED'
+                });
+            }
+            if (!matchesDeliveryOtp(deliveryOtp, expectedOtp)) {
+                const transaction = await attemptRef.transaction((currentState) => {
+                    return recordDeliveryOtpFailure(currentState);
+                });
+                const nextAttemptState = transaction.snapshot.val() || {};
+                if (Number(nextAttemptState.lockedUntil) > Date.now()) {
+                    return res.status(429).json({
+                        error: 'Đã nhập sai OTP 5 lần. Vui lòng thử lại sau 10 phút.',
+                        code: 'DELIVERY_OTP_LOCKED'
+                    });
+                }
+                return res.status(400).json({
+                    error: 'Mã OTP không đúng',
+                    code: 'INVALID_DELIVERY_OTP'
+                });
+            }
+
+            let deliveryLocation;
+            try {
+                deliveryLocation = parseMapCoordinates(
+                    deliveryProofLocation?.latitude,
+                    deliveryProofLocation?.longitude
+                );
+            } catch (error) {
+                return res.status(400).json({
+                    error: 'Vui lòng bật GPS và ghi nhận vị trí giao hàng hợp lệ',
+                    code: 'INVALID_DELIVERY_LOCATION'
+                });
+            }
+
+            if (typeof orderData.recipient?.address !== 'string' || !orderData.recipient.address.trim()) {
+                return res.status(422).json({
+                    error: 'Đơn hàng chưa có địa chỉ nhận để xác minh GPS',
+                    code: 'DELIVERY_DESTINATION_UNAVAILABLE'
+                });
+            }
+
+            let destination;
+            try {
+                destination = await geocodeShipperAddress(orderData.recipient.address);
+            } catch (error) {
+                return res.status(error.statusCode || 502).json({
+                    error: error.message || 'Không thể xác minh vị trí điểm giao hàng',
+                    code: error.code || 'DELIVERY_DESTINATION_UNAVAILABLE'
+                });
+            }
+            const distanceFromRecipientMeters = Math.round(getDistanceMeters(
+                deliveryLocation,
+                { latitude: destination.lat, longitude: destination.long }
+            ));
+            if (distanceFromRecipientMeters > DELIVERY_PROOF_GEOFENCE_METERS) {
+                return res.status(422).json({
+                    error: `Bạn cần ở trong phạm vi ${DELIVERY_PROOF_GEOFENCE_METERS} m của địa chỉ nhận để xác nhận giao hàng`,
+                    code: 'DELIVERY_LOCATION_OUT_OF_RANGE',
+                    distanceMeters: distanceFromRecipientMeters,
+                    allowedDistanceMeters: DELIVERY_PROOF_GEOFENCE_METERS
+                });
+            }
+
             let parsedPhoto;
             try {
                 parsedPhoto = parseImageDataUrl(deliveryProofPhoto, 5 * 1024 * 1024);
@@ -289,10 +544,16 @@ const updateOrderStatus = async (req, res) => {
                 });
                 orderUpdate.deliveredAt = updatedAt;
                 orderUpdate.deliveryProof = {
-                    type: 'photo',
+                    type: 'otp_photo_gps',
                     photoUrl,
                     capturedAt: new Date(updatedAt).toISOString(),
-                    shipperId: userData.idUser
+                    shipperId: userData.idUser,
+                    otpVerifiedAt: new Date(updatedAt).toISOString(),
+                    location: {
+                        latitude: deliveryLocation.latitude,
+                        longitude: deliveryLocation.longitude,
+                        distanceFromRecipientMeters
+                    }
                 };
             } catch (error) {
                 console.error('Delivery proof upload failed:', {
@@ -308,6 +569,16 @@ const updateOrderStatus = async (req, res) => {
         }
 
         await orderRef.update(orderUpdate);
+        if (nextStatus === 'Đã giao') {
+            try {
+                await db.ref(`deliveryOtpAttempts/${orderId}`).remove();
+            } catch (error) {
+                console.error('Unable to clear delivery OTP attempts:', {
+                    orderId,
+                    code: error.code || 'OTP_ATTEMPT_CLEANUP_FAILED'
+                });
+            }
+        }
         void notifyCustomerOfOrderStatus(orderData, nextStatus);
         void notifyAdminsOfOrderStatus(orderId, nextStatus);
         return res.status(200).json({
@@ -371,4 +642,11 @@ const getOrderDetails = async (req, res) => {
     }
 };
 
-export { getAssignedOrders, updateOrderStatus, getOrderDetails, updateShipperLocation, updateShipperLocationPeriodic };
+export {
+    getAssignedOrders,
+    getShipperRoutePlan,
+    updateOrderStatus,
+    getOrderDetails,
+    updateShipperLocation,
+    updateShipperLocationPeriodic
+};

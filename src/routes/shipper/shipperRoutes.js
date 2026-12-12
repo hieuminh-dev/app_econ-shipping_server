@@ -1,5 +1,5 @@
 import express from 'express';
-import { getAssignedOrders, updateOrderStatus, getOrderDetails, updateShipperLocation, updateShipperLocationPeriodic } from '../../controllers/shipper/shipperController.js';
+import { getAssignedOrders, getShipperRoutePlan, updateOrderStatus, getOrderDetails, updateShipperLocation, updateShipperLocationPeriodic } from '../../controllers/shipper/shipperController.js';
 import { geocodeAddress, reverseGeocodeLocation, getDirections } from '../../controllers/shipper/shipperMapController.js';
 import { registerPushToken, deletePushToken } from '../../controllers/user/pushTokenController.js';
 import { checkShipper } from '../../middleware/shipperMiddleware.js';
@@ -11,6 +11,7 @@ router.delete('/push-token', checkShipper, deletePushToken);
 
 // Lấy danh sách đơn hàng được phân công
 router.get('/orders', checkShipper, getAssignedOrders);
+router.post('/route-plan', checkShipper, getShipperRoutePlan);
 
 // Cập nhật trạng thái đơn hàng
 router.put('/orders/:orderId/status', checkShipper, updateOrderStatus);

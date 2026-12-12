@@ -25,6 +25,7 @@ PORT=3000
 FIREBASE_DATABASE_URL=https://<project-id>-default-rtdb.firebaseio.com
 FIREBASE_SERVICE_ACCOUNT_PATH=./src/config/firebaseServiceAccountKey.json
 JWT_SECRET=<chuỗi bí mật ngẫu nhiên dài>
+# DELIVERY_OTP_SECRET=<bí mật HMAC riêng, tùy chọn; mặc định dùng JWT_SECRET>
 CLOUDINARY_CLOUD_NAME=<cloud name>
 CLOUDINARY_API_KEY=<api key>
 CLOUDINARY_API_SECRET=<api secret>
@@ -149,12 +150,15 @@ Trong cùng trang **Environment**, thêm các biến sau (dùng giá trị thậ
 | `FIREBASE_DATABASE_URL` | URL Realtime Database của Firebase project |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | `/etc/secrets/firebaseServiceAccountKey.json` |
 | `JWT_SECRET` | Chuỗi ngẫu nhiên dài, tạo riêng cho production |
+| `DELIVERY_OTP_SECRET` | (Tùy chọn) bí mật HMAC riêng để tạo OTP; nếu bỏ trống, dùng `JWT_SECRET` |
 | `CLOUDINARY_CLOUD_NAME` | Cloud name trong Cloudinary Console |
 | `CLOUDINARY_API_KEY` | API Key trong Cloudinary Console |
 | `CLOUDINARY_API_SECRET` | API Secret trong Cloudinary Console |
 | `GEMINI_API_KEY` | Gemini API key; chỉ lưu trong Environment của Render |
 | `GEMINI_MODEL` | (Tùy chọn) mặc định `gemini-3.8-flash`; tự thử model dự phòng nếu model cấu hình bị Gemini trả 404/quá tải |
 | `NOMINATIM_CONTACT_EMAIL` | (Tùy chọn) email liên hệ được gửi kèm User-Agent tới Nominatim |
+
+OTP giao hàng được hiển thị trong chi tiết đơn của khách hàng sau khi đã phân công shipper; khách hàng cần chia sẻ riêng mã với người nhận. Backend không gửi SMS và không trả OTP cho shipper. Giữ `DELIVERY_OTP_SECRET` ổn định trong suốt các đơn đang giao để mã không đổi sau khi deploy. Khi hoàn tất đơn, shipper phải cung cấp OTP, ảnh và GPS trong phạm vi 500 m từ địa chỉ nhận; năm lần nhập sai sẽ khóa xác nhận trong 10 phút. Tuyến gợi ý ưu tiên đơn đang giao, nguy cơ SLA và khoảng cách; shipper có thể tự đổi thứ tự. ETA là ước tính theo OSRM/Nominatim công cộng, không bao gồm dữ liệu giao thông trực tiếp.
 
 `GEMINI_API_KEY` phải được đặt trong Environment của chính backend service trên Render; `.env.example` chỉ là file mẫu và không được server nạp trực tiếp. Log khởi động chỉ báo `configured` hoặc `missing`, không in API key. Sau khi thay đổi biến hoặc code, lưu và deploy lại đúng Web Service. Lỗi trợ lý ghi một dòng bắt đầu bằng `[Gemini][customer-assistant]` vào terminal của backend chạy local hoặc mục **Render → Web Service → Logs**; dòng này có `requestId`, `phase`, model đã thử, HTTP/provider status và thông điệp provider đã lọc, không ghi key/câu hỏi. Backend retry lỗi mạng/timeout, 429 và 5xx có giới hạn thời gian; nếu model vẫn quá tải, tự chuyển qua model dự phòng. Đối chiếu `requestId` trên app với trường cùng tên trong JSON log. Terminal Expo/Metro chỉ hiển thị frontend, không phải log backend.
 

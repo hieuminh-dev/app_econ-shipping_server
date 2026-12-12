@@ -1,5 +1,6 @@
 import { db } from '../../config/firebase.js';
 import { geocodeShipperAddress } from '../../services/shipperMapService.js';
+import { getCustomerDeliveryOtp } from '../../services/deliveryOtpService.js';
 import { getOrdersForCustomer, isOrderOwnedByCustomer } from '../../utils/customerOrderAccess.js';
 
 // Lấy danh sách đơn hàng của khách hàng
@@ -44,9 +45,12 @@ const getCustomerOrderDetails = async (req, res) => {
             });
         }
 
+        const deliveryOtp = getCustomerDeliveryOtp(orderId, orderData);
+
         res.status(200).json({
             orderId,
-            ...orderData
+            ...orderData,
+            deliveryOtp
         });
     } catch (error) {
         console.error('Error getting customer order details:', error);

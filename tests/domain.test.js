@@ -28,10 +28,21 @@ import {
     buildShipperRouteOptions,
     encodeFlexiblePolyline,
     geocodeShipperAddress,
+    getDistanceMeters,
     getShipperDirections,
     parseMapCoordinates,
     reverseGeocodeShipperLocation
 } from '../src/services/shipperMapService.js';
+import {
+    createDeliveryOtp,
+    getCustomerDeliveryOtp,
+    matchesDeliveryOtp,
+    recordDeliveryOtpFailure
+} from '../src/services/deliveryOtpService.js';
+import {
+    orderRouteStops,
+    recommendRouteStops
+} from '../src/services/shipperRoutePlanService.js';
 import {
     generateOrderAssistantReply,
     isGeminiConfigured
@@ -640,6 +651,75 @@ test('shipper map coordinates reject invalid ranges and accept zero', () => {
     assert.throws(() => parseMapCoordinates('', '10'), /Tọa độ không hợp lệ/);
     assert.throws(() => parseMapCoordinates('91', '10'), /Tọa độ không hợp lệ/);
     assert.throws(() => parseMapCoordinates('10', '-181'), /Tọa độ không hợp lệ/);
+});
+
+test('delivery OTP is order-bound, six digits, and compared without accepting malformed input', () => {
+    const firstOtp = createDeliveryOtp('order-1', '2026-01-01T10:00:00Z', 'test-delivery-secret');
+    const sameOtp = createDeliveryOtp('order-1', '2026-01-01T10:00:00Z', 'test-delivery-secret');
+    const otherOrderOtp = createDeliveryOtp('order-2', '2026-01-01T10:00:00Z', 'test-delivery-secret');
+
+    assert.match(firstOtp, /^\d{6}$/);
+    assert.equal(sameOtp, firstOtp);
+    assert.notEqual(otherOrderOtp, firstOtp);
+    assert.equal(matchesDeliveryOtp(firstOtp, sameOtp), true);
+    assert.equal(matchesDeliveryOtp('123', sameOtp), false);
+    assert.equal(matchesDeliveryOtp('abcdef', sameOtp), false);
+    assert.equal(matchesDeliveryOtp(null, sameOtp), false);
+    assert.equal(getCustomerDeliveryOtp('order-1', { status: 'Đã xác nhận' }, 'test-delivery-secret'), null);
+    assert.equal(getCustomerDeliveryOtp('order-1', {
+        shipperId: '4',
+        status: 'Đã giao',
+        createdAt: '2026-01-01T10:00:00Z'
+    }, 'test-delivery-secret'), null);
+    assert.equal(getCustomerDeliveryOtp('order-1', {
+        shipperId: '4',
+        status: 'Đang giao',
+        createdAt: '2026-01-01T10:00:00Z'
+    }, 'test-delivery-secret'), firstOtp);
+});
+
+test('delivery geofence distance and route recommendations prioritize active SLA risk', () => {
+    const origin = { latitude: 10, longitude: 106 };
+    const closePoint = { latitude: 10.001, longitude: 106 };
+    assert.ok(getDistanceMeters(origin, closePoint) > 100 && getDistanceMeters(origin, closePoint) < 120);
+
+    const recommended = recommendRouteStops(origin, [
+        { orderId: 'near', status: 'Đã xác nhận', riskLevel: 'on_track', location: closePoint },
+        { orderId: 'late', status: 'Đã xác nhận', riskLevel: 'overdue', location: { latitude: 10.02, longitude: 106 } },
+        { orderId: 'active', status: 'Đang giao', riskLevel: 'on_track', location: { latitude: 10.01, longitude: 106 } }
+    ]);
+
+    assert.deepEqual(recommended.map((stop) => stop.orderId), ['active', 'late', 'near']);
+    assert.match(recommended[1].recommendationReason, /quá hạn SLA/i);
+});
+
+test('delivery OTP limits failed attempts and starts a fresh window after lockout expires', () => {
+    let state = null;
+    const start = 1_800_000_000_000;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+        state = recordDeliveryOtpFailure(state, start + attempt);
+    }
+
+    assert.equal(state.attempts, 5);
+    assert.ok(state.lockedUntil > start + 4);
+    assert.equal(recordDeliveryOtpFailure(state, start + 5), state);
+
+    const afterLockout = recordDeliveryOtpFailure(state, state.lockedUntil + 1);
+    assert.equal(afterLockout.attempts, 1);
+    assert.equal(afterLockout.lockedUntil, 0);
+});
+
+test('manual route ordering must contain every unique route stop', () => {
+    const stops = [
+        { orderId: '1', location: { latitude: 10, longitude: 106 } },
+        { orderId: '2', location: { latitude: 10.1, longitude: 106.1 } }
+    ];
+
+    assert.deepEqual(orderRouteStops(stops, ['2', '1']).map((stop) => stop.orderId), ['2', '1']);
+    assert.throws(
+        () => orderRouteStops(stops, ['2', '2']),
+        { code: 'STALE_ROUTE_ORDER' }
+    );
 });
 
 test('shipper map routes retain real polylines and recommend the quickest valid route', () => {
